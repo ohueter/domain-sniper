@@ -5,8 +5,9 @@ import { detectWebhookService, sendWebhook } from "../src/core/features/webhooks
 const SLACK = "https://hooks.slack.com/services/T0/B0/secret";
 const DISCORD = "https://discord.com/api/webhooks/1/secret";
 const OTHER = "https://example.org/hook";
+const TOKEN = "123456:abc-DEF_1";
 
-const VARIABLES = ["SLACK_WEBHOOK_URL", "DISCORD_WEBHOOK_URL", "WEBHOOK_URL"];
+const VARIABLES = ["SLACK_WEBHOOK_URL", "DISCORD_WEBHOOK_URL", "WEBHOOK_URL", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"];
 
 const savedEnv = { ...process.env };
 const originalFetch = globalThis.fetch;
@@ -99,6 +100,42 @@ describe("channels", () => {
 
     answer = (url) => { throw new Error(`cannot reach ${url}`); };
     expect((await send())[0]!.error).toBe("cannot reach (address hidden)");
+  });
+});
+
+describe("Telegram", () => {
+  const telegramError = (status: number, body: object) => () => Response.json({ ok: false, error_code: status, ...body }, { status });
+
+  test("sends a plain message through the bot", async () => {
+    Object.assign(process.env, { TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_CHAT_ID: "-1001234" });
+    answer = () => Response.json({ ok: true, result: {} });
+    expect(await send()).toEqual([{ channel: "Telegram" }]);
+    expect(sent[0]!.url).toBe(`https://api.telegram.org/bot${TOKEN}/sendMessage`);
+    expect(sent[0]!.body).toEqual({
+      chat_id: "-1001234", text: "Domain Sniper: AVAILABLE\na.com is available", link_preview_options: { is_disabled: true },
+    });
+  });
+
+  test("reports a missing or invalid setting without sending anything", async () => {
+    process.env.TELEGRAM_BOT_TOKEN = TOKEN;
+    expect((await send())[0]!.error).toBe("TELEGRAM_CHAT_ID is not set");
+    Object.assign(process.env, { TELEGRAM_BOT_TOKEN: "../evil", TELEGRAM_CHAT_ID: "1" });
+    expect((await send())[0]!.error).toContain("is not a bot token");
+    delete process.env.TELEGRAM_BOT_TOKEN;
+    expect((await send())[0]!.error).toBe("TELEGRAM_BOT_TOKEN is not set");
+    expect(sent).toEqual([]);
+  });
+
+  test("explains errors from Telegram, and never shows the token", async () => {
+    Object.assign(process.env, { TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_CHAT_ID: "1" });
+    answer = telegramError(401, { description: "Unauthorized" });
+    expect((await send())[0]!.error).toBe("Unauthorized — check TELEGRAM_BOT_TOKEN");
+    answer = telegramError(400, { description: "Bad Request: chat not found" });
+    expect((await send())[0]!.error).toContain("check TELEGRAM_CHAT_ID");
+    answer = telegramError(400, { description: "upgraded", parameters: { migrate_to_chat_id: -1005 } });
+    expect((await send())[0]!.error).toContain("TELEGRAM_CHAT_ID=-1005");
+    answer = (url) => { throw new Error(`cannot reach ${url}`); };
+    expect((await send())[0]!.error).toBe("cannot reach https://api.telegram.org/bot(token hidden)/sendMessage");
   });
 });
 

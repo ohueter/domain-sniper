@@ -7,6 +7,7 @@
 
 import { execFile } from "child_process";
 import { loadConfig } from "./config.js";
+import { sendTelegram } from "./telegram.js";
 import { detectWebhookService, sendWebhook, type WebhookPayload, type WebhookService } from "./webhooks.js";
 
 export interface Notification {
@@ -61,6 +62,16 @@ function webhookChannel(url: string, service: WebhookService): NotificationChann
   };
 }
 
+function telegramChannel(token: string, chatId: string): NotificationChannel {
+  return {
+    name: "Telegram",
+    send: async ({ status, message }) => {
+      if (!token || !chatId) throw new Error(`${token ? "TELEGRAM_CHAT_ID" : "TELEGRAM_BOT_TOKEN"} is not set`);
+      await sendTelegram(token, chatId, `Domain Sniper: ${status.toUpperCase()}\n${message}`);
+    },
+  };
+}
+
 function getChannels(configWebhookUrl: string | null | undefined): NotificationChannel[] {
   const channels: NotificationChannel[] = [];
   const seen = new Set<string>();
@@ -73,6 +84,10 @@ function getChannels(configWebhookUrl: string | null | undefined): NotificationC
 
   addWebhook(process.env.SLACK_WEBHOOK_URL, "slack");
   addWebhook(process.env.DISCORD_WEBHOOK_URL, "discord");
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim() ?? "";
+  const chatId = process.env.TELEGRAM_CHAT_ID?.trim() ?? "";
+  // Also with only one of them, so that the mistake is reported
+  if (token || chatId) channels.push(telegramChannel(token, chatId));
   addWebhook(process.env.WEBHOOK_URL);
   addWebhook(configWebhookUrl);
   return channels;

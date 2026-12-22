@@ -26,6 +26,7 @@ export * from "./features/subdomain-discovery.js";
 export * from "./features/marketplace.js";
 export * from "./features/webhooks.js";
 export * from "./features/notify.js";
+export * from "./features/telegram.js";
 export * from "./features/domain-suggest.js";
 export * from "./features/portfolio.js";
 export * from "./features/portfolio-monitor.js";

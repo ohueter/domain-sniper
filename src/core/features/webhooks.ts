@@ -21,13 +21,16 @@ const DISCORD_COLORS: Record<string, number> = {
   failed: 0xe5484d,
 };
 
-// Discord allows 4096 characters and Slack recommends at most 4000
+// Discord and Telegram allow 4096 characters, and Slack recommends at most 4000
 const MAX_TEXT_LENGTH = 3500;
+
+export function shortenText(text: string): string {
+  return text.length > MAX_TEXT_LENGTH ? `${text.slice(0, MAX_TEXT_LENGTH)}…` : text;
+}
 
 function payloadText(payload: WebhookPayload): string {
   const message = payload.details?.message;
-  const text = typeof message === "string" && message ? message : `${payload.domain} is now ${payload.status}`;
-  return text.length > MAX_TEXT_LENGTH ? `${text.slice(0, MAX_TEXT_LENGTH)}…` : text;
+  return shortenText(typeof message === "string" && message ? message : `${payload.domain} is now ${payload.status}`);
 }
 
 export async function sendWebhook(
