@@ -224,10 +224,13 @@ Keep these values secret: anyone who has them can post in your channel. The olde
 #### Telegram
 
 1. Send `/newbot` to [@BotFather](https://t.me/BotFather) and put the token it gives you in `.env` as `TELEGRAM_BOT_TOKEN`.
-2. Choose where the messages should go:
-   - **Private chat:** open your bot and press Start.
+2. Run `domsniper notify test`. It waits for a message, so that it can show you the chat ID.
+3. Choose where the messages should go:
+   - **Private chat:** open your bot, press Start and send it a message.
    - **Channel:** add the bot as an administrator who may post messages, then post something in the channel.
-3. Run `domsniper notify test`. It lists the chats your bot can see. Put the ID in `.env` as `TELEGRAM_CHAT_ID` and run it again. For a public channel you can use its `@name` instead.
+4. Copy the `TELEGRAM_CHAT_ID=…` line it shows into `.env`, and run the command again to get a test message.
+
+For a public channel you can also use its name: `TELEGRAM_CHAT_ID=@yourchannel`.
 
 ### Price limits
 

@@ -534,32 +534,50 @@ notifyCmd
   .description("Send a test notification to every configured service")
   .action(async () => {
     const { notify } = await import("./core/features/notify.js");
-    const { findTelegramChats } = await import("./core/features/telegram.js");
+    const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+    const needsChatId = !!token && !process.env.TELEGRAM_CHAT_ID?.trim();
 
-    const results = await notify({ domain: "example.com", status: "test", message: "Notifications from Domain Sniper work." });
+    const results = (await notify({ domain: "example.com", status: "test", message: "Notifications from Domain Sniper work." }))
+      .filter((r) => !(needsChatId && r.channel === "Telegram")); // not an error, but the next step of the setup
     console.log();
     for (const { channel, error } of results) {
       console.log(error ? `  ✗ ${channel}: ${error}` : `  ✓ ${channel}: sent`);
     }
-    if (results.length === 0) console.log("  No service configured. See the notification settings in .env.example.");
+    if (results.some((r) => r.error)) process.exitCode = 1;
 
-    const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
-    if (token && results.some((r) => r.channel === "Telegram" && r.error)) {
-      const chats = await findTelegramChats(token).catch((err: unknown) => {
-        console.log(`\n  Cannot list the chats of your bot: ${err instanceof Error ? err.message : "Unknown error"}`);
-        return null;
-      });
-      if (chats?.length) {
-        console.log("\n  Chats your bot can see. Set one as TELEGRAM_CHAT_ID in .env:");
-        for (const chat of chats) console.log(`    ${String(chat.id).padEnd(16)} ${chat.type.padEnd(12)} ${chat.name}`);
-      } else if (chats) {
-        console.log("\n  To find the chat ID, send your bot a message, or add it to your channel and post something there.");
-        console.log("  Then run this command again.");
-      }
+    if (needsChatId) {
+      await showTelegramChatIds(token);
+    } else if (results.length === 0) {
+      console.log("  No service configured. See the notification settings in .env.example.");
+      process.exitCode = 1;
     }
     console.log();
-    if (results.length === 0 || results.some((r) => r.error)) process.exitCode = 1;
   });
+
+/** Setup step: find out the chat ID that belongs in TELEGRAM_CHAT_ID. */
+async function showTelegramChatIds(token: string) {
+  const { getTelegramBotName, waitForTelegramChats } = await import("./core/features/telegram.js");
+  try {
+    const name = await getTelegramBotName(token);
+    console.log(`  Telegram: your bot @${name} works. Next, choose where it should post:\n`);
+    console.log(`    Private chat: open https://t.me/${name}, press Start and send "hi"`);
+    console.log("    Channel:      add the bot as an administrator, then post something in the channel\n");
+    console.log("  Waiting up to 2 minutes for that message (Ctrl+C to stop)...\n");
+
+    const chats = await waitForTelegramChats(token, 120_000);
+    if (chats.length === 0) {
+      console.log("  Nothing arrived. Run this command again when you are ready.");
+      process.exitCode = 1;
+      return;
+    }
+    console.log(`  Found ${chats.length === 1 ? "it. Add this line" : "these chats. Add one of these lines"} to .env, then run this command again:\n`);
+    // The name goes on its own line, so that the whole block can be copied into .env
+    for (const chat of chats) console.log(`    # ${chat.type}${chat.name ? `: ${chat.name}` : ""}\n    TELEGRAM_CHAT_ID=${chat.id}`);
+  } catch (err: unknown) {
+    console.log(`  ✗ Telegram: ${err instanceof Error ? err.message : "Unknown error"}`);
+    process.exitCode = 1;
+  }
+}
 
 // ─── Expiring subcommand ────────────────────────────────
 

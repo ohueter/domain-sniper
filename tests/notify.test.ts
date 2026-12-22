@@ -1,6 +1,6 @@
 import { test, expect, describe, beforeEach, afterEach } from "bun:test";
 import { describeFound, notify } from "../src/core/features/notify.js";
-import { findTelegramChats } from "../src/core/features/telegram.js";
+import { findTelegramChats, waitForTelegramChats } from "../src/core/features/telegram.js";
 import { detectWebhookService, sendWebhook } from "../src/core/features/webhooks.js";
 
 const SLACK = "https://hooks.slack.com/services/T0/B0/secret";
@@ -139,6 +139,16 @@ describe("Telegram", () => {
       { id: -1001234, type: "channel", name: "Alerts[31m" },
       { id: 42, type: "private", name: "Kim" },
     ]);
+  });
+
+  test("waits until the bot hears from a chat, but not forever", async () => {
+    const chat = { id: 42, type: "private", first_name: "Kim" };
+    answer = () => Response.json({ ok: true, result: sent.length < 3 ? [] : [{ update_id: 1, message: { chat } }] });
+    expect(await waitForTelegramChats(TOKEN, 1000, 5)).toEqual([{ id: 42, type: "private", name: "Kim" }]);
+    expect(sent.length).toBe(3);
+
+    answer = () => Response.json({ ok: true, result: [] });
+    expect(await waitForTelegramChats(TOKEN, 20, 5)).toEqual([]);
   });
 
   test("explains errors from Telegram, and never shows the token", async () => {

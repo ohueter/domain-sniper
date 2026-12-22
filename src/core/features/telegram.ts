@@ -80,3 +80,18 @@ export async function findTelegramChats(token: string): Promise<TelegramChat[]> 
   }
   return [...chats.values()];
 }
+
+/** The user name of the bot, without the @. */
+export async function getTelegramBotName(token: string): Promise<string> {
+  return (await callTelegram<{ username: string }>(token, "getMe")).username;
+}
+
+/** Wait until the bot hears from at least one chat. Returns an empty list after the time is up. */
+export async function waitForTelegramChats(token: string, maxWaitMs: number, intervalMs = 2000): Promise<TelegramChat[]> {
+  const end = Date.now() + maxWaitMs;
+  for (;;) {
+    const chats = await findTelegramChats(token);
+    if (chats.length > 0 || Date.now() + intervalMs > end) return chats;
+    await Bun.sleep(intervalMs);
+  }
+}
