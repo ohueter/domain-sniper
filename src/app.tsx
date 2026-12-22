@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import type { ScrollBoxRenderable } from "@opentui/core";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
 import { version } from "../package.json";
 import { whoisLookup, verifyAvailability, parseDomainList, type WhoisResult } from "./core/whois.js";
@@ -20,7 +21,6 @@ import { generateVariations } from "./core/features/variations.js";
 import { scoreDomain, scoreGrade } from "./core/features/scoring.js";
 import { exportToCSV, exportToJSON } from "./core/features/export.js";
 import { DomainWatcher, formatInterval } from "./core/features/watch.js";
-import { saveSession, loadSession, listSessions } from "./core/features/session.js";
 import { filterDomains, nextStatus, DEFAULT_FILTER, type FilterConfig, type FilterStatus, type SortField } from "./core/features/filter.js";
 import { rdapLookup } from "./core/features/rdap.js";
 import { checkSsl } from "./core/features/ssl-check.js";
@@ -30,7 +30,8 @@ import { describeFound, describeRegistered, notify, type Notification, type Foun
 import { generateSuggestions, generateScoredSuggestions } from "./core/features/domain-suggest.js";
 import { addToPortfolio } from "./core/features/portfolio.js";
 import { cancelSnipe, snipeDomain, getSnipeList, getSnipeTargets, type SnipeTarget } from "./core/features/snipe.js";
-import { SnipeList, isActiveSnipe } from "./snipe-list.js";
+import { SnipeList, formatAgo, isActiveSnipe } from "./snipe-list.js";
+import { useScanList } from "./scan-list.js";
 import { checkSocialMedia, getAvailablePlatforms } from "./core/features/social-check.js";
 import { detectTechStack } from "./core/features/tech-stack.js";
 import { checkBlacklists } from "./core/features/blacklist-check.js";
@@ -57,7 +58,7 @@ import { generateRenewalCalendar, estimateAnnualRenewalCost } from "./core/featu
 // ─── Types ────────────────────────────────────────────────
 
 type Mode = "idle" | "input" | "scanning" | "done" | "watching";
-type InputMode = "domain" | "file" | "expand" | "variations" | "export" | "load" | "suggest" | "snipe" | "snipe-add";
+type InputMode = "domain" | "file" | "expand" | "variations" | "export" | "suggest" | "snipe" | "snipe-add";
 
 /** The domain whose price limit is being asked for. */
 interface SnipePrompt {
@@ -69,6 +70,14 @@ interface SnipePrompt {
   /** Typed in and never looked up */
   unknown?: boolean;
 }
+
+/**
+ * Why domains are scanned. The list keeps everything until it is removed.
+ * - entered: by the user, who wants to see them now, also those already in the list
+ * - generated: variations or suggestions; those already in the list are skipped
+ * - refresh: only new results for the list; never buys, even with --auto-register
+ */
+type ScanReason = "entered" | "generated" | "refresh";
 
 /** A question that y answers with yes and any other key with no. */
 interface Confirmation {
@@ -99,11 +108,10 @@ function ts(): string {
 type IntelTab = "overview" | "dns" | "security" | "recon";
 
 export function App({ initialDomains, batchFile, autoRegister = false }: AppProps) {
-  const [mode, setMode] = useState<Mode>(initialDomains?.length || batchFile ? "scanning" : "idle");
   const [inputMode, setInputMode] = useState<InputMode>("domain");
-  const [domains, setDomains] = useState<DomainEntry[]>([]);
   const [inputValue, setInputValue] = useState("");
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  // By name, because the order changes when results arrive
+  const [selectedDomain, setSelectedDomain] = useState<string | null>(null);
   const [showHelp, setShowHelp] = useState(false);
   const [showPortfolio, setShowPortfolio] = useState(false);
   // Snipes are what goes on while the dashboard is closed, so show them first
@@ -132,7 +140,6 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
   const { width, height } = useTerminalDimensions();
   const renderer = useRenderer();
   const processingRef = useRef(false);
-  const domainsCountRef = useRef(0);
   const logIdRef = useRef(2);
   // Available and expired domains of the current scan, for the notification at its end
   const foundInScan = useRef<FoundDomain[]>([]);
@@ -141,8 +148,6 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const snipePrompt = useRef<SnipePrompt | null>(null);
   const modeBeforePrompt = useRef<Mode>("done");
-
-  useEffect(() => { domainsCountRef.current = domains.length; }, [domains.length]);
 
   // The engine is another program and changes the list while it is on screen
   useEffect(() => {
@@ -156,6 +161,14 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
   const log = useCallback((msg: string, fg: string = theme.textSecondary) => {
     const id = logIdRef.current++;
     setLogs((prev) => [...prev.slice(-80), { id, time: ts(), msg, fg }]);
+  }, []);
+
+  const [domains, setDomains] = useScanList((message) => log(message, theme.error));
+  const [mode, setMode] = useState<Mode>(initialDomains?.length || batchFile ? "scanning" : domains.length > 0 ? "done" : "idle");
+
+  /** Does nothing if the domain has been removed from the list. */
+  const updateDomain = useCallback((domain: string, change: (entry: DomainEntry) => DomainEntry) => {
+    setDomains((prev) => prev.map((d) => (d.domain === domain ? change(d) : d)));
   }, []);
 
   /** No desktop notification: whoever scans or buys here is looking at the result. */
@@ -181,6 +194,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
     const entry: DomainEntry = {
       ...createEmptyEntry(domain),
       status: "checking",
+      scannedAt: new Date().toISOString(),
     };
     try {
       const rdap = await rdapLookup(domain);
@@ -285,20 +299,20 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
     }
   }, [registrarConfig, reconMode, log]);
 
-  const processAllDomains = useCallback(async (domainList: string[], append = false) => {
+  const processAllDomains = useCallback(async (domainList: string[], reason: ScanReason) => {
     if (processingRef.current) return;
 
     // Deduplicate
     const uniqueList = [...new Set(domainList)];
 
-    // If appending, also remove domains already in the list
-    const existingDomains = append ? new Set(domains.map((d) => d.domain)) : new Set<string>();
-    const newDomains = uniqueList.filter((d) => !existingDomains.has(d));
+    const existingDomains = new Set(domains.map((d) => d.domain));
+    const newDomains = reason === "generated" ? uniqueList.filter((d) => !existingDomains.has(d)) : uniqueList;
 
     if (newDomains.length === 0) {
       log("All domains already in list", theme.textMuted);
       return;
     }
+    if (reason === "entered") setSelectedDomain(newDomains[0]!);
 
     if (newDomains.length < domainList.length) {
       log(`Skipped ${domainList.length - newDomains.length} duplicate(s)`, theme.textDisabled);
@@ -311,15 +325,8 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
     let sessionId: number | undefined;
     try { sessionId = dbCreateSession(); } catch {}
 
-    const entries: DomainEntry[] = newDomains.map((d) => createEmptyEntry(d));
+    setDomains((prev) => [...prev, ...newDomains.filter((d) => !existingDomains.has(d)).map(createEmptyEntry)]);
 
-    if (append) {
-      setDomains((prev: DomainEntry[]) => [...prev, ...entries]);
-    } else {
-      setDomains(entries);
-    }
-
-    const startIdx = append ? domainsCountRef.current : 0;
     log(`━━━ Scanning ${newDomains.length} domain${newDomains.length > 1 ? "s" : ""} ━━━`, theme.info);
     setScanProgress({ current: 0, total: newDomains.length });
 
@@ -328,37 +335,24 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
     let nextIdx = 0;
 
     async function worker() {
-      while (nextIdx < entries.length) {
-        const i = nextIdx++;
-        const globalIdx = startIdx + i;
-        setDomains((prev: DomainEntry[]) => {
-          const u = [...prev];
-          if (u[globalIdx]) u[globalIdx] = { ...u[globalIdx]!, status: "checking" };
-          return u;
-        });
+      while (nextIdx < newDomains.length) {
+        const domain = newDomains[nextIdx++]!;
+        updateDomain(domain, (d) => ({ ...d, status: "checking" }));
 
-        const result = await processDomain(newDomains[i]!);
-        setDomains((prev: DomainEntry[]) => { const u = [...prev]; u[globalIdx] = result; return u; });
+        const result = await processDomain(domain);
+        updateDomain(domain, (d) => ({ ...result, tagged: d.tagged }));
         setScanProgress((prev) => prev ? { ...prev, current: prev.current + 1 } : null);
 
-        if (autoRegister && registrarConfig?.apiKey && (result.status === "available" || result.status === "expired")) {
-          setDomains((prev: DomainEntry[]) => {
-            const u = [...prev];
-            if (u[globalIdx]) u[globalIdx] = { ...u[globalIdx]!, status: "registering" };
-            return u;
-          });
+        if (autoRegister && reason !== "refresh" && registrarConfig?.apiKey && (result.status === "available" || result.status === "expired")) {
+          updateDomain(domain, (d) => ({ ...d, status: "registering" }));
           try {
-            const regResult = await registerDomain(newDomains[i]!, registrarConfig);
-            setDomains((prev: DomainEntry[]) => {
-              const u = [...prev];
-              if (u[globalIdx]) u[globalIdx] = { ...u[globalIdx]!, status: regResult.success ? "registered" : result.status, registration: regResult };
-              return u;
-            });
-            log(regResult.success ? `★ ${regResult.message}` : `FAIL ${newDomains[i]}: ${regResult.error}`, regResult.success ? theme.secondary : theme.error);
+            const regResult = await registerDomain(domain, registrarConfig);
+            updateDomain(domain, (d) => ({ ...d, status: regResult.success ? "registered" : result.status, registration: regResult }));
+            log(regResult.success ? `★ ${regResult.message}` : `FAIL ${domain}: ${regResult.error}`, regResult.success ? theme.secondary : theme.error);
             if (regResult.success) {
               // It is ours now, so the message about the scan must not call it available
-              foundInScan.current = foundInScan.current.filter((d) => d.domain !== newDomains[i]);
-              notifyFromHere(describeRegistered([newDomains[i]!], registrarLabel(registrarConfig)));
+              foundInScan.current = foundInScan.current.filter((d) => d.domain !== domain);
+              notifyFromHere(describeRegistered([domain], registrarLabel(registrarConfig)));
             }
           } catch (err: unknown) {
             log(`REG failed: ${err instanceof Error ? err.message : "unknown"}`, theme.error);
@@ -384,7 +378,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
     log("━━━ Scan complete ━━━", theme.info);
 
     if (foundInScan.current.length > 0) notifyFromHere(describeFound(foundInScan.current));
-  }, [autoRegister, registrarConfig, processDomain, log, notifyFromHere, domains]);
+  }, [autoRegister, registrarConfig, processDomain, updateDomain, log, notifyFromHere, domains]);
 
   // ─── Init ───────────────────────────────────────────────
 
@@ -392,9 +386,9 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
     if (batchFile && existsSync(batchFile)) {
       const content = readFileSync(batchFile, "utf-8");
       const list = parseDomainList(content);
-      if (list.length > 0) processAllDomains(list);
+      if (list.length > 0) processAllDomains(list, "entered");
     } else if (initialDomains?.length) {
-      processAllDomains(initialDomains);
+      processAllDomains(initialDomains, "entered");
     }
   }, []);
 
@@ -405,7 +399,22 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
     if (!showGroups || filteredDomains.length < 4) return null;
     return groupDomains(filteredDomains);
   }, [filteredDomains, showGroups]);
+  const selectedIndex = Math.max(0, filteredDomains.findIndex((d) => d.domain === selectedDomain));
   const selected = filteredDomains[selectedIndex] || null;
+  const setSelectedIndex = (next: number | ((index: number) => number)) => {
+    setSelectedDomain((current) => {
+      const index = Math.max(0, filteredDomains.findIndex((d) => d.domain === current));
+      return filteredDomains[typeof next === "number" ? next : next(index)]?.domain ?? null;
+    });
+  };
+
+  const listRef = useRef<ScrollBoxRenderable>(null);
+  useEffect(() => {
+    if (!selected) return;
+    // A row that was just added has no position before the next frame
+    const timer = setTimeout(() => listRef.current?.scrollChildIntoView(`row-${selected.domain}`), 50);
+    return () => clearTimeout(timer);
+  }, [selected?.domain, selectedIndex, showSnipes, showPortfolio]);
 
   // ─── Snipe list ─────────────────────────────────────────
 
@@ -461,7 +470,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
         else openPrompt("snipe-add");
       }
       else if (key === "return" && selectedSnipe) changeSnipe(selectedSnipe);
-      else if ((key === "x" || key === "delete") && selectedSnipe) confirmRemoveSnipe(selectedSnipe);
+      else if ((key === "x" || key === "backspace" || key === "delete") && selectedSnipe) confirmRemoveSnipe(selectedSnipe);
       else if (key === "escape") setShowSnipes(false);
       // These belong to the rest of the dashboard, so go back to it
       const leaves = key === "b" || ((key === "/" || key === "i") && mode !== "scanning");
@@ -482,15 +491,8 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
         if (entry) {
           const scan = loadHistoryScan(entry.id);
           if (scan) {
-            const idx = domains.indexOf(selected);
-            if (idx >= 0) {
-              setDomains((prev: DomainEntry[]) => {
-                const u = [...prev];
-                u[idx] = { ...scan, tagged: prev[idx]!.tagged };
-                return u;
-              });
-              log(`Loaded scan from ${entry.scannedAt}`, theme.info);
-            }
+            updateDomain(selected.domain, (d) => ({ ...scan, scannedAt: `${entry.scannedAt.replace(" ", "T")}Z`, tagged: d.tagged }));
+            log(`Loaded scan from ${entry.scannedAt}`, theme.info);
           }
         }
         setShowHistory(false);
@@ -502,19 +504,22 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
 
     // ── Action menu mode ──
     if (showActionMenu && selected) {
-      const idx = domains.indexOf(selected);
-
       if (key === "escape") { setShowActionMenu(false); return; }
 
       // Rescan
       if (key === "return") {
         setShowActionMenu(false);
         clearCache(selected.domain);
-        if (idx >= 0) {
-          setDomains((prev: DomainEntry[]) => { const u = [...prev]; u[idx] = { ...createEmptyEntry(selected.domain), status: "checking" }; return u; });
-          processDomain(selected.domain).then((result) => { setDomains((prev: DomainEntry[]) => { const u = [...prev]; u[idx] = result; return u; }); });
-        }
+        updateDomain(selected.domain, (d) => ({ ...createEmptyEntry(d.domain), tagged: d.tagged, status: "checking" }));
+        void processDomain(selected.domain).then((result) => updateDomain(selected.domain, (d) => ({ ...result, tagged: d.tagged })));
         log(`Rescanning ${selected.domain}...`, theme.info);
+        return;
+      }
+
+      // Remove from the list
+      if (key === "backspace" || key === "delete") {
+        setShowActionMenu(false);
+        removeFromList([selected]);
         return;
       }
 
@@ -556,7 +561,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
         const newSuggestions = suggestions.filter((s) => !existingDomains.has(s.domain));
         if (newSuggestions.length > 0) {
           log(`Generated ${newSuggestions.length} suggestions from "${name}" (top: ${newSuggestions[0]!.domain} ${newSuggestions[0]!.grade})`, theme.info);
-          processAllDomains(newSuggestions.map((s) => s.domain), true);
+          processAllDomains(newSuggestions.map((s) => s.domain), "generated");
           setShowGroups(true);
         } else {
           log(`All suggestions for "${name}" already in list`, theme.textMuted);
@@ -569,7 +574,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
         setShowActionMenu(false);
         const vars = generateVariations(selected.domain);
         log(`Generated ${vars.length} variations of ${selected.domain}`, theme.info);
-        if (vars.length > 0) { processAllDomains(vars, true); setShowGroups(true); }
+        if (vars.length > 0) { processAllDomains(vars, "generated"); setShowGroups(true); }
         return;
       }
 
@@ -579,7 +584,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
         const name = selected.domain.split(".")[0] || "";
         const expanded = expandTlds(name, "popular");
         log(`Expanded "${name}" into ${expanded.length} TLD variants`, theme.info);
-        if (expanded.length > 0) { processAllDomains(expanded, domains.length > 0); setShowGroups(true); }
+        if (expanded.length > 0) { processAllDomains(expanded, "generated"); setShowGroups(true); }
         return;
       }
 
@@ -595,11 +600,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
       // Watch
       if (key === "w") {
         setShowActionMenu(false);
-        setDomains((prev: DomainEntry[]) => {
-          const u = [...prev];
-          if (idx >= 0) u[idx] = { ...u[idx]!, tagged: true };
-          return u;
-        });
+        updateDomain(selected.domain, (d) => ({ ...d, tagged: true }));
         log(`Tagged ${selected.domain} for watching`, theme.info);
         return;
       }
@@ -625,8 +626,8 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
         setShowActionMenu(false);
         try {
           const prevScan = getLatestScan(selected.domain);
-          if (prevScan && idx >= 0) {
-            setDomains((prev: DomainEntry[]) => { const u = [...prev]; u[idx] = { ...prevScan, tagged: prev[idx]!.tagged }; return u; });
+          if (prevScan) {
+            updateDomain(selected.domain, (d) => ({ ...prevScan, tagged: d.tagged }));
             log(`Loaded last saved scan for ${selected.domain}`, theme.info);
           } else {
             log(`No saved scan for ${selected.domain}`, theme.textMuted);
@@ -669,11 +670,11 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
         // Generate variations for selected domain
         const vars = generateVariations(selected.domain);
         log(`Generated ${vars.length} variations of ${selected.domain}`, theme.info);
-        if (vars.length > 0) { processAllDomains(vars, true); setShowGroups(true); }
+        if (vars.length > 0) { processAllDomains(vars, "generated"); setShowGroups(true); }
         return;
       }
-      if (key === "x") { setInputMode("export"); setMode("input"); setInputValue(""); log("Enter export path (.csv or .json)...", theme.textMuted); return; }
-      if (key === "d" && !selected && !showActionMenu && !showPortfolio) { setInputMode("suggest"); setMode("input"); setInputValue(""); log("Enter keyword for domain suggestions...", theme.textMuted); return; }
+      if (key === "x" && !e.shift) { setInputMode("export"); setMode("input"); setInputValue(""); log("Enter export path (.csv or .json)...", theme.textMuted); return; }
+      if (key === "d" && (!selected || e.shift) && !showPortfolio) { setInputMode("suggest"); setMode("input"); setInputValue(""); log("Enter keyword for domain suggestions...", theme.textMuted); return; }
     }
 
     // ── Input mode ──
@@ -754,19 +755,35 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
 
       // Tag/untag
       else if (key === "space" && selected) {
-        setDomains((prev: DomainEntry[]) => {
-          const u = [...prev];
-          const idx = u.indexOf(selected);
-          if (idx >= 0) u[idx] = { ...u[idx]!, tagged: !u[idx]!.tagged };
-          return u;
-        });
+        updateDomain(selected.domain, (d) => ({ ...d, tagged: !d.tagged }));
         setSelectedIndex((i: number) => Math.min(filteredDomains.length - 1, i + 1));
+      }
+
+      // Remove from the list: the tagged domains, or the selected one
+      else if ((key === "backspace" || key === "delete") && !showPortfolio) {
+        const tagged = domains.filter((d) => d.tagged);
+        if (tagged.length > 0) confirmRemoveFromList(tagged, "tagged");
+        else if (selected) removeFromList([selected]);
+      }
+      else if (key === "x" && e.shift && !showPortfolio) {
+        if (filteredDomains.length > 0) confirmRemoveFromList(filteredDomains, filter.status === "all" ? "listed" : filter.status);
+      }
+
+      // Rescan the tagged domains, or all that are shown
+      else if (key === "u" && !showPortfolio) {
+        const tagged = domains.filter((d) => d.tagged);
+        const names = (tagged.length > 0 ? tagged : filteredDomains).filter((d) => d.status !== "registering").map((d) => d.domain);
+        if (processingRef.current) log("A scan is already running", theme.textMuted);
+        else if (names.length > 0) {
+          for (const name of names) clearCache(name);
+          void processAllDomains(names, "refresh");
+        }
       }
 
       // Filter: cycle status
       else if (key === "s") {
         setFilter((f: FilterConfig) => ({ ...f, status: nextStatus(f.status) }));
-        setSelectedIndex(0);
+        setSelectedDomain(null); // the first one
       }
 
       // Sort: cycle field + order (o cycles: field asc -> field desc -> next field asc -> ...)
@@ -783,7 +800,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
             return { ...f, sort: nextField, order: "asc" as const };
           }
         });
-        setSelectedIndex(0);
+        setSelectedDomain(null); // the first one
       }
 
       // Watch mode
@@ -822,7 +839,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
         const newSuggestions = suggestions.filter((s) => !existingDomains.has(s.domain));
         if (newSuggestions.length > 0) {
           log(`Generated ${newSuggestions.length} suggestions from "${name}" (top: ${newSuggestions[0]!.domain} ${newSuggestions[0]!.grade})`, theme.info);
-          processAllDomains(newSuggestions.map((s) => s.domain), true);
+          processAllDomains(newSuggestions.map((s) => s.domain), "generated");
           setShowGroups(true);
         } else {
           log(`All suggestions for "${name}" already in list`, theme.textMuted);
@@ -878,40 +895,13 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
           const prevScan = getLatestScan(selected.domain);
           if (prevScan) {
             // Replace the current entry with the historical scan
-            const idx = domains.indexOf(selected);
-            if (idx >= 0) {
-              setDomains((prev: DomainEntry[]) => {
-                const u = [...prev];
-                u[idx] = { ...prevScan, tagged: prev[idx]!.tagged };
-                return u;
-              });
-              log(`Loaded last saved scan for ${selected.domain}`, theme.info);
-            }
+            updateDomain(selected.domain, (d) => ({ ...prevScan, tagged: d.tagged }));
+            log(`Loaded last saved scan for ${selected.domain}`, theme.info);
           } else {
             log(`No saved scan history for ${selected.domain}`, theme.textMuted);
           }
         } catch {
           log("Could not load scan history", theme.error);
-        }
-      }
-
-      // Save session
-      else if (ctrl && key === "s") {
-        const path = saveSession(domains);
-        log(`Session saved: ${path}`, theme.info);
-      }
-
-      // Load session
-      else if (ctrl && key === "l") {
-        setInputMode("load");
-        setMode("input");
-        setInputValue("");
-        const sessions = listSessions();
-        if (sessions.length > 0) {
-          log(`${sessions.length} saved session(s). Enter ID or path.`, theme.info);
-          sessions.slice(0, 3).forEach((s) => log(`  ${s.id} (${s.count} domains)`, theme.textMuted));
-        } else {
-          log("No saved sessions found", theme.warning);
         }
       }
     }
@@ -922,6 +912,34 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
   const askToConfirm = (lines: string[], onYes: () => void, texts: Partial<Confirmation> = {}) => {
     pendingConfirmation.current = onYes;
     setConfirmation({ title: "CONFIRM PURCHASE", yes: "buy", cancelled: "Cancelled — nothing bought", ...texts, lines });
+  };
+
+  // ─── Remove from the list ───────────────────────────────
+
+  const removeFromList = (entries: DomainEntry[]) => {
+    if (processingRef.current) { log("Wait for the scan to finish, then remove domains", theme.textMuted); return; }
+    const removed = new Set(entries.filter((d) => d.status !== "registering").map((d) => d.domain));
+    if (removed.size < entries.length) log("A domain that is being registered stays in the list", theme.warning);
+    if (removed.size === 0) return;
+    const stays = (d: DomainEntry) => !removed.has(d.domain);
+    const neighbour = filteredDomains.slice(selectedIndex).find(stays) ?? filteredDomains.slice(0, selectedIndex).findLast(stays);
+    setSelectedDomain(neighbour?.domain ?? null);
+    setDomains((prev) => prev.filter(stays));
+    if (mode === "done" && !domains.some(stays)) setMode("idle");
+    log(removed.size === 1 ? `Removed ${[...removed][0]} from the list` : `Removed ${removed.size} domains from the list`, theme.info);
+    const sniped = getSnipeTargets().filter((s) => removed.has(s.domain)).length;
+    if (sniped > 0) log(`${removed.size === 1 ? "It is" : `${sniped} of them are`} still on the snipe list (t)`, theme.textMuted);
+  };
+
+  const confirmRemoveFromList = (entries: DomainEntry[], which: string) => {
+    if (processingRef.current) { log("Wait for the scan to finish, then remove domains", theme.textMuted); return; }
+    const shown = entries.slice(0, 15).map((d) => `  ${d.domain}`);
+    if (entries.length > shown.length) shown.push(`  … and ${entries.length - shown.length} more`);
+    askToConfirm([
+      `Remove ${entries.length} ${which} domain${entries.length > 1 ? "s" : ""} from the list?`,
+      "",
+      ...shown,
+    ], () => removeFromList(entries), { title: "REMOVE FROM LIST", yes: "remove", cancelled: "Cancelled — nothing removed" });
   };
 
   const confirmRegister = (entries: DomainEntry[]) => {
@@ -947,8 +965,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
   /** @returns whether the domain was bought */
   const handleRegister = async (domain: string, maxPrice?: number): Promise<boolean> => {
     if (!registrarConfig?.apiKey) return false;
-    const update = (change: Partial<DomainEntry>) =>
-      setDomains((prev: DomainEntry[]) => prev.map((d) => (d.domain === domain ? { ...d, ...change } : d)));
+    const update = (change: Partial<DomainEntry>) => updateDomain(domain, (d) => ({ ...d, ...change }));
     const previousStatus = domains.find((d) => d.domain === domain)?.status ?? "available";
     log(`Registering ${domain}...`, theme.info);
     update({ status: "registering" });
@@ -1098,7 +1115,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
         if (existsSync(filePath)) {
           const content = readFileSync(filePath, "utf-8");
           const list = parseDomainList(content);
-          if (list.length > 0) { log(`Loaded ${list.length} domains from ${filePath}`, theme.info); processAllDomains(list); }
+          if (list.length > 0) { log(`Loaded ${list.length} domains from ${filePath}`, theme.info); processAllDomains(list, "entered"); }
           else log("No valid domains in file", theme.warning);
         } else { log("File not found: " + filePath, theme.error); setMode(domains.length > 0 ? "done" : "idle"); }
       } catch (err: unknown) {
@@ -1108,7 +1125,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
     } else if (inputMode === "expand") {
       const expanded = expandTlds(v, "popular");
       log(`Expanded "${v}" into ${expanded.length} TLD variants`, theme.info);
-      if (expanded.length > 0) { processAllDomains(expanded, domains.length > 0); setShowGroups(true); }
+      if (expanded.length > 0) { processAllDomains(expanded, "generated"); setShowGroups(true); }
       else { setMode(domains.length > 0 ? "done" : "idle"); }
     } else if (inputMode === "export") {
       try {
@@ -1116,13 +1133,6 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
         log(`Exported ${domains.length} domains to ${path}`, theme.primary);
       } catch (err: unknown) { log(`Export failed: ${err instanceof Error ? err.message : "unknown"}`, theme.error); }
       setMode("done");
-    } else if (inputMode === "load") {
-      const session = loadSession(v);
-      if (session) {
-        setDomains(session.domains.map((d: any) => ({ ...d, tagged: false })));
-        setMode("done");
-        log(`Loaded session: ${session.id} (${session.domains.length} domains)`, theme.info);
-      } else { log("Session not found", theme.error); setMode(domains.length > 0 ? "done" : "idle"); }
     } else if (inputMode === "suggest") {
       const suggestions = generateScoredSuggestions(v, ["com", "io", "dev", "app", "co"], 20);
       if (suggestions.length > 0) {
@@ -1130,7 +1140,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
         const newSuggestions = suggestions.filter((s) => !existingDomains.has(s.domain));
         if (newSuggestions.length > 0) {
           log(`Generated ${newSuggestions.length} suggestions for "${v}" (top: ${newSuggestions[0]!.domain} ${newSuggestions[0]!.grade})`, theme.info);
-          processAllDomains(newSuggestions.map((s) => s.domain), domains.length > 0);
+          processAllDomains(newSuggestions.map((s) => s.domain), "generated");
           setShowGroups(true);
         } else {
           log(`All suggestions for "${v}" already in list`, theme.textMuted);
@@ -1144,7 +1154,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
       if (existsSync(v)) {
         const content = readFileSync(v, "utf-8");
         const list = parseDomainList(content);
-        if (list.length > 0) { log(`Loaded ${list.length} from ${v}`, theme.info); processAllDomains(list, domains.length > 0); }
+        if (list.length > 0) { log(`Loaded ${list.length} from ${v}`, theme.info); processAllDomains(list, "entered"); }
       } else {
         const list = v.split(/[,\s]+/).map((d: string) => d.trim().toLowerCase()).filter(Boolean);
 
@@ -1165,7 +1175,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
 
         const validated = sanitizeDomainList(corrected);
         const unique = [...new Set(validated)];
-        if (unique.length > 0) processAllDomains(unique, domains.length > 0);
+        if (unique.length > 0) processAllDomains(unique, "entered");
         else log("No valid domains entered", theme.warning);
       }
     }
@@ -1208,8 +1218,8 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
   const dLine = (w: number) => "═".repeat(Math.max(1, w - 2));
   const logPanelH = Math.max(4, Math.floor((height - 5) * 0.28));
 
-  const inputLabel = inputMode === "snipe" ? `MAX PRICE FOR ${snipePrompt.current?.domain ?? ""}` : inputMode === "snipe-add" ? "ADD TO SNIPE LIST" : inputMode === "suggest" ? "SUGGEST" : inputMode === "file" ? "FILE" : inputMode === "expand" ? "EXPAND" : inputMode === "export" ? "EXPORT" : inputMode === "load" ? "LOAD" : "SCAN";
-  const inputPlaceholder = inputMode === "snipe" ? "e.g. 50 (empty: no limit, Esc: cancel)" : inputMode === "snipe-add" ? "example.com" : inputMode === "suggest" ? "Enter a keyword (e.g., startup, cloud)" : inputMode === "file" ? "/path/to/domains.txt" : inputMode === "expand" ? "coolstartup" : inputMode === "export" ? "results.csv or results.json" : inputMode === "load" ? "session-id or path" : "domains or /path/to/file";
+  const inputLabel = inputMode === "snipe" ? `MAX PRICE FOR ${snipePrompt.current?.domain ?? ""}` : inputMode === "snipe-add" ? "ADD TO SNIPE LIST" : inputMode === "suggest" ? "SUGGEST" : inputMode === "file" ? "FILE" : inputMode === "expand" ? "EXPAND" : inputMode === "export" ? "EXPORT" : "SCAN";
+  const inputPlaceholder = inputMode === "snipe" ? "e.g. 50 (empty: no limit, Esc: cancel)" : inputMode === "snipe-add" ? "example.com" : inputMode === "suggest" ? "Enter a keyword (e.g., startup, cloud)" : inputMode === "file" ? "/path/to/domains.txt" : inputMode === "expand" ? "coolstartup" : inputMode === "export" ? "results.csv or results.json" : "domains or /path/to/file";
 
   // ─── Render ─────────────────────────────────────────────
 
@@ -1420,7 +1430,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
           <text content={hLine(sidebarW)} fg={theme.borderSubtle} paddingLeft={1} />
 
           {filteredDomains.length > 0 ? (
-            <scrollbox flexGrow={1} paddingLeft={1} minHeight={0} scrollbarOptions={{ visible: true }}>
+            <scrollbox ref={listRef} flexGrow={1} paddingLeft={1} minHeight={0} scrollbarOptions={{ visible: true }}>
               {showGroups && domainGroups ? (
                 <>
                   {domainGroups.map((group) => (
@@ -1439,7 +1449,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
                         const ss = statusStyle(entry.status);
                         const cached = domainScores.get(entry.domain);
                         return (
-                          <box key={entry.domain} flexDirection="row" backgroundColor={active ? theme.primaryDim : "transparent"} paddingLeft={group.total >= 2 ? 2 : 1} gap={1}
+                          <box key={entry.domain} id={`row-${entry.domain}`} flexDirection="row" backgroundColor={active ? theme.primaryDim : "transparent"} paddingLeft={group.total >= 2 ? 2 : 1} gap={1}
                             onMouseDown={() => setSelectedIndex(i)}>
                             <text content={entry.tagged ? "◉" : " "} fg={entry.tagged ? theme.info : "transparent"} />
                             <text content={ss.icon} fg={ss.fg} />
@@ -1461,7 +1471,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
                     const cached = domainScores.get(entry.domain);
                     const gr = cached?.grade ?? scoreGrade(0);
                     return (
-                      <box key={entry.domain} flexDirection="row" backgroundColor={active ? theme.primaryDim : "transparent"} paddingLeft={1} gap={1} onMouseDown={() => setSelectedIndex(i)}>
+                      <box key={entry.domain} id={`row-${entry.domain}`} flexDirection="row" backgroundColor={active ? theme.primaryDim : "transparent"} paddingLeft={1} gap={1} onMouseDown={() => setSelectedIndex(i)}>
                         <text content={entry.tagged ? "◉" : " "} fg={entry.tagged ? theme.info : "transparent"} />
                         <text content={ss.icon} fg={ss.fg} />
                         <text content={entry.domain} fg={active ? theme.text : theme.textSecondary} />
@@ -1525,7 +1535,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
                 <text content="  /  i          Scan domains" fg={theme.textSecondary} />
                 <text content="  f             Load from file" fg={theme.textSecondary} />
                 <text content="  e             TLD expansion" fg={theme.textSecondary} />
-                <text content="  d             Suggest domains from keyword" fg={theme.textSecondary} />
+                <text content="  Shift+D       Suggest domains from keyword" fg={theme.textSecondary} />
                 <text content="  Space         Tag / untag" fg={theme.textSecondary} />
                 <text content="  Tab           Cycle intel tabs" fg={theme.textSecondary} />
                 <text content="  n             Toggle recon mode" fg={theme.textSecondary} />
@@ -1555,9 +1565,10 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
                 <text content="  PgUp PgDn     Jump 10" fg={theme.textSecondary} />
                 <text content="  Home          First     End   Last" fg={theme.textSecondary} />
                 <text content="" />
-                <text content="Session" fg={theme.secondary} />
-                <text content="  Ctrl+S        Save session" fg={theme.textSecondary} />
-                <text content="  Ctrl+L        Load session" fg={theme.textSecondary} />
+                <text content="List (stays until you remove domains)" fg={theme.secondary} />
+                <text content="  Backspace     Remove the selected domain, or all tagged" fg={theme.textSecondary} />
+                <text content="  Shift+X       Remove all shown (filter with s first)" fg={theme.textSecondary} />
+                <text content="  u             Rescan all shown, or all tagged" fg={theme.textSecondary} />
                 <text content="  a             Bulk register tagged (asks first)" fg={theme.textSecondary} />
               </box>
             </scrollbox>
@@ -1727,6 +1738,11 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
                 <text content="Rescan domain" fg={theme.textSecondary} />
               </box>
 
+              <box flexDirection="row" gap={1} paddingLeft={1}>
+                <box backgroundColor={theme.errorDim}><text content=" ⌫ " fg={theme.error} /></box>
+                <text content="Remove from the list" fg={theme.textSecondary} />
+              </box>
+
               <text content="" />
               <text content="  Press a key to act, Esc to cancel" fg={theme.textDisabled} />
             </box>
@@ -1756,7 +1772,8 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
                       {(() => {
                         try {
                           const dbDomain = getDomainByName(selected.domain);
-                          return dbDomain && dbDomain.scan_count > 1 ? <text content={`scanned ${dbDomain.scan_count}x`} fg={theme.textDisabled} /> : null;
+                          const parts = [selected.scannedAt && formatAgo(selected.scannedAt), dbDomain && dbDomain.scan_count > 1 && `${dbDomain.scan_count}x`].filter(Boolean);
+                          return parts.length > 0 ? <text content={`scanned ${parts.join(", ")}`} fg={theme.textDisabled} /> : null;
                         } catch { return null; }
                       })()}
                     </box>
@@ -2236,7 +2253,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
                   </>
                 )}
 
-                {(selected.status === "pending") && <box paddingLeft={2} paddingTop={2}><text content="Queued..." fg={theme.textDisabled} /></box>}
+                {(selected.status === "pending") && <box paddingLeft={2} paddingTop={2}><text content={mode === "scanning" ? "Queued..." : "Not scanned yet: press Enter twice, or u for the whole list"} fg={theme.textDisabled} /></box>}
                 {(selected.status === "checking") && <box paddingLeft={2} paddingTop={2}><text content="Scanning..." fg={theme.warning} /></box>}
               </box>
             </scrollbox>
@@ -2439,6 +2456,8 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
                 <box backgroundColor={theme.primaryDim} onMouseDown={() => setShowActionMenu(true)}><text content=" ⏎ " fg={theme.primary} /></box><text content="actions" fg={theme.textMuted} />
                 <box backgroundColor={theme.textDisabled}><text content=" ␣ " fg={theme.background} /></box><text content="tag" fg={theme.textMuted} />
                 <box backgroundColor={theme.textDisabled} onMouseDown={() => { setInputMode("domain"); setMode("input"); setInputValue(""); }}><text content=" / " fg={theme.background} /></box><text content="scan" fg={theme.textMuted} />
+                <box backgroundColor={theme.textDisabled}><text content=" ⌫ " fg={theme.background} /></box><text content="remove" fg={theme.textMuted} />
+                <box backgroundColor={theme.textDisabled}><text content=" u " fg={theme.background} /></box><text content="rescan" fg={theme.textMuted} />
                 <box backgroundColor={theme.textDisabled}><text content=" Tab " fg={theme.background} /></box><text content="tabs" fg={theme.textMuted} />
                 <box backgroundColor={theme.textDisabled} onMouseDown={() => setShowHelp(true)}><text content=" ? " fg={theme.background} /></box><text content="all" fg={theme.textMuted} />
               </>

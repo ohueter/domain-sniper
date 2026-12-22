@@ -72,6 +72,8 @@ export interface WaybackResult {
 export interface DomainEntry {
   domain: string;
   status: DomainStatus;
+  /** ISO time of the last scan */
+  scannedAt?: string | null;
   whois: WhoisResult | null;
   verification: { available: boolean; confidence: string; checks: string[] } | null;
   registrarCheck: { available: boolean; price?: number; currency?: string } | null;

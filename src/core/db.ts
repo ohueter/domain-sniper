@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { mkdirSync, existsSync, readdirSync, readFileSync } from "fs";
 import { join } from "path";
 import { APP_DIR, DB_FILE } from "./paths.js";
-import type { DomainEntry } from "./types.js";
+import { createEmptyEntry, type DomainEntry } from "./types.js";
 
 // ─── Ensure directory exists ─────────────────────────────
 function ensureAppDir(): void {
@@ -295,6 +295,16 @@ const MIGRATIONS: Migration[] = [
         notification_sent INTEGER DEFAULT 0,
         created_at TEXT DEFAULT (datetime('now')),
         updated_at TEXT DEFAULT (datetime('now'))
+      )
+    `,
+  },
+  {
+    name: "014_create_scan_list",
+    sql: `
+      CREATE TABLE IF NOT EXISTS scan_list (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        domain TEXT NOT NULL UNIQUE,
+        data TEXT NOT NULL
       )
     `,
   },
@@ -1323,4 +1333,32 @@ export function getSnipeStats(): { total: number; watching: number; expiring: nu
     registered: stats["registered"] || 0,
     failed: stats["failed"] || 0,
   };
+}
+
+// ─── Scan list ───────────────────────────────────────────
+
+/** The domains in the list of the dashboard, with their last results. */
+export function loadScanList(): DomainEntry[] {
+  const rows = getDb().query<{ domain: string; data: string }, []>("SELECT domain, data FROM scan_list ORDER BY id").all();
+  return rows.map(({ domain, data }) => {
+    try {
+      const entry: DomainEntry = { ...createEmptyEntry(domain), ...JSON.parse(data) };
+      // The program ended before there was a result
+      if (entry.status === "checking" || entry.status === "registering") entry.status = "pending";
+      return entry;
+    } catch {
+      return createEmptyEntry(domain);
+    }
+  });
+}
+
+export function updateScanList(changed: DomainEntry[], removed: string[]): void {
+  if (changed.length === 0 && removed.length === 0) return;
+  const db = getDb();
+  db.transaction(() => {
+    for (const entry of changed) {
+      db.run("INSERT INTO scan_list (domain, data) VALUES (?, ?) ON CONFLICT(domain) DO UPDATE SET data = excluded.data", [entry.domain, JSON.stringify(entry)]);
+    }
+    for (const domain of removed) db.run("DELETE FROM scan_list WHERE domain = ?", [domain]);
+  })();
 }

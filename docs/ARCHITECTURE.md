@@ -8,6 +8,7 @@ domain-sniper
 ├── src/proxy/     HTTP interceptor
 ├── src/app.tsx    TUI
 ├── src/snipe-list.tsx  Snipe list screen of the TUI
+├── src/scan-list.ts    Keeps the scanned domains of the TUI in the database
 └── src/index.tsx  CLI
 ```
 

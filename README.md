@@ -111,6 +111,9 @@ Actively probes the target's servers. Only use it on domains you are allowed to 
 | `Space` | Tag/untag domain |
 | `Tab` | Cycle intel tabs (Overview / DNS / Security / Recon) |
 | `n` | Toggle recon mode |
+| `Backspace` | Remove from the list: the tagged domains, or the selected one |
+| `Shift+X` | Remove all shown domains (asks first) |
+| `u` | Rescan the tagged domains, or all that are shown |
 | `s` | Cycle status filter |
 | `o` | Cycle sort |
 | `b` | Portfolio dashboard |
@@ -133,6 +136,8 @@ Actively probes the target's servers. Only use it on domains you are allowed to 
 | `c` | Clear cache |
 | `Enter` | Rescan |
 
+**Scanned domains** stay in the list, with their results and tags, until you remove them. The details show how old a result is. Scanning a domain that is already in the list updates it. To clean up after trying many names, press `s` until only the taken ones are shown, then `Shift+X`. Rescanning with `u` never buys anything, even with `--auto-register`.
+
 **Snipe list** (`t`; opens first if you have active snipes):
 
 | Key | Action |
@@ -142,7 +147,7 @@ Actively probes the target's servers. Only use it on domains you are allowed to 
 | `x` | Remove (asks first) |
 | `t` or `Esc` | Close |
 
-It shows when each domain was last checked and what came out, and warns you if the snipe engine does not seem to be running. Domains you scan with `/` are not kept when you quit, only those in the snipe list are.
+It shows when each domain was last checked and what came out, and warns you if the snipe engine does not seem to be running.
 
 **Mouse:** Click domain list items, INTEL tabs, and footer buttons.
 

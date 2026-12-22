@@ -14,7 +14,7 @@ const STATUS: Record<string, [label: string, color: string]> = {
 };
 
 /** SQLite stores UTC without saying so. */
-const toTime = (value: string) => new Date(`${value.replace(" ", "T")}Z`).getTime();
+const toTime = (value: string) => new Date(value.endsWith("Z") ? value : `${value.replace(" ", "T")}Z`).getTime();
 
 export function formatAgo(value: string | null, now = Date.now()): string {
   if (!value) return "not yet";

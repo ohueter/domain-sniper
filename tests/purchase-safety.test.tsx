@@ -6,7 +6,7 @@ import { testRender } from "@opentui/react/test-utils";
 import { App } from "../src/app.js";
 import { closeInwxSessions } from "../src/core/inwx.js";
 import { getPriceBlock, registerDomain, type RegistrarConfig } from "../src/core/registrar.js";
-import { closeDb, getSnipe, setDbPath } from "../src/core/db.js";
+import { closeDb, getSnipe, loadScanList, setDbPath, updateScanList } from "../src/core/db.js";
 import { SnipeEngine, cancelSnipe, snipeDomain } from "../src/core/features/snipe.js";
 import { createDropCatcher } from "../src/core/features/drop-catch.js";
 import { DomainWatcher } from "../src/core/features/watch.js";
@@ -35,7 +35,10 @@ afterAll(() => {
   Object.assign(process.env, savedEnv);
   closeDb();
 });
-beforeEach(() => { api = installFakeInwx(); });
+beforeEach(() => {
+  api = installFakeInwx();
+  updateScanList([], loadScanList().map((d) => d.domain)); // the list stays from test to test
+});
 afterEach(async () => { await closeInwxSessions(); api.restore(); });
 
 describe("maximum price", () => {
