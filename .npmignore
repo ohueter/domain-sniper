@@ -7,9 +7,6 @@ docs/
 # Dev files
 .claude/
 .github/
-marketplace/
-Dockerfile
-.dockerignore
 bun.lock
 
 # Build artifacts

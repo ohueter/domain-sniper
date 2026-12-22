@@ -112,7 +112,6 @@ Actively probes the target's servers. Only use it on domains you are allowed to 
 | `s` | Cycle status filter |
 | `o` | Cycle sort |
 | `b` | Portfolio dashboard |
-| `m` | Marketplace |
 | `?` | Help |
 | `q` | Quit |
 
@@ -160,12 +159,6 @@ domsniper portfolio --health              # Health check all domains
 domsniper portfolio --renewals            # Renewal calendar
 domsniper portfolio --export-csv out.csv  # Export
 
-# Marketplace
-domsniper market signup                   # Create account
-domsniper market browse                   # Browse listings
-domsniper market list example.com -p 500  # List for sale
-domsniper market offer -l 1 -a 300       # Make offer
-
 # Proxy
 domsniper proxy start --port 8080         # Start interceptor
 domsniper proxy history --host target.com # Browse captured traffic
@@ -187,7 +180,6 @@ cp .env.example .env
 Key settings:
 - `REGISTRAR_PROVIDER` / `REGISTRAR_API_KEY` -- For domain registration (GoDaddy/Namecheap/Cloudflare)
 - `REGISTRAR_PROVIDER=inwx` / `INWX_USERNAME` / `INWX_PASSWORD` -- For domain registration via INWX, see below
-- `MARKET_URL` -- Marketplace server URL
 - `S3_BUCKET` / `S3_ACCESS_KEY_ID` -- Cloud export storage
 
 ```bash
@@ -283,7 +275,6 @@ src/core/db.ts         SQLite database (scans, portfolio, cache, snipes)
 src/proxy/             HTTP/HTTPS interceptor
 src/app.tsx            TUI (React + @opentui)
 src/index.tsx          CLI (Commander)
-src/market-client.ts   Marketplace API client
 ```
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/SECURITY.md](docs/SECURITY.md).

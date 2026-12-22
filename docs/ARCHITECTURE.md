@@ -2,15 +2,12 @@
 
 ## Overview
 
-Domain Sniper is split into two parts:
-
 ```
-domain-sniper (open source)     marketplace/ (self-hostable service)
-├── src/core/    Business logic  ├── auth.ts     Better Auth
-├── src/proxy/   HTTP interceptor├── db.ts       Marketplace DB
-├── src/app.tsx  TUI             ├── index.ts    REST API server
-├── src/index.tsx CLI            └── verify.ts   Domain verification
-└── src/market-client.ts  API client
+domain-sniper
+├── src/core/      Business logic
+├── src/proxy/     HTTP interceptor
+├── src/app.tsx    TUI
+└── src/index.tsx  CLI
 ```
 
 ### Core (`src/core/`)
@@ -110,5 +107,4 @@ Single SQLite file at `~/.domain-sniper/domain-sniper.db`:
 - File paths confined to allowed directories via `safePath()`
 - Session IDs restricted to alphanumeric + hyphens
 - API responses typed (no `any` on external data)
-- Registrar API keys stay local (never sent to marketplace)
-- Marketplace auth uses Better Auth with hashed passwords
+- Registrar API keys stay local (only sent to the registrar itself)
