@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { createCliRenderer } from "@opentui/core";
 import { createRoot } from "@opentui/react";
+import { version } from "../package.json";
 import { App } from "./app.js";
 import { Command } from "commander";
 import { lookupDns } from "./core/features/dns-details.js";
@@ -43,7 +44,7 @@ const program = new Command();
 program
   .name("dsniper")
   .description("All-in-one domain intelligence toolkit — availability checker, security recon, portfolio manager")
-  .version("0.2.0")
+  .version(version)
   .argument("[domains...]", "Domain(s) to check")
   .option("-f, --file <path>", "Path to file with domains (one per line)")
   .option("-a, --auto-register", "Automatically register available domains", false)

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
+import { version } from "../package.json";
 import { whoisLookup, verifyAvailability, parseDomainList, type WhoisResult } from "./core/whois.js";
 import {
   checkAvailabilityViaRegistrar, registerDomain, loadConfigFromEnv, registrarLabel, formatPrice,
@@ -86,7 +87,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
   const [showPortfolio, setShowPortfolio] = useState(false);
   const [filter, setFilter] = useState<FilterConfig>({ ...DEFAULT_FILTER });
   const [logs, setLogs] = useState<{ id: number; time: string; msg: string; fg: string }[]>([
-    { id: 0, time: ts(), msg: "domsniper v0.2.0 — recon off (n toggles)", fg: theme.textMuted },
+    { id: 0, time: ts(), msg: `domsniper v${version} — recon off (n toggles)`, fg: theme.textMuted },
     { id: 1, time: ts(), msg: "Press ? for all commands", fg: theme.textMuted },
   ]);
   const [registrarConfig] = useState<RegistrarConfig | null>(loadConfigFromEnv());
@@ -2106,7 +2107,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
                     <text content="" />
                     <box flexDirection="row" gap={1} justifyContent="center">
                       <text content="◆" fg={theme.primary} />
-                      <text content="DOMAIN SNIPER v0.2.0" fg={theme.primary} />
+                      <text content={`DOMAIN SNIPER v${version}`} fg={theme.primary} />
                     </box>
                     <box justifyContent="center">
                       <text content="Domain Intelligence & Security Recon" fg={theme.textDisabled} />
@@ -2289,7 +2290,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
               </>
             )}
           </box>
-          <text content={stats.total > 0 ? `${stats.available + stats.expired}/${stats.total} actionable` : "v0.2.0"} fg={theme.textDisabled} />
+          <text content={stats.total > 0 ? `${stats.available + stats.expired}/${stats.total} actionable` : `v${version}`} fg={theme.textDisabled} />
         </box>
       </box>
     </box>
