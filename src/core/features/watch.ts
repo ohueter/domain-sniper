@@ -3,15 +3,16 @@
  */
 
 import { whoisLookup, verifyAvailability } from "../whois.js";
-import { execFile } from "child_process";
+import { describeFound, notify, type FoundDomain } from "./notify.js";
 
 export interface WatchConfig {
   domains: string[];
   intervalMs: number;       // default 3600000 (1 hour)
-  notify: boolean;          // desktop notifications
+  notify: boolean;          // on the desktop and all configured channels
   onAvailable?: (domain: string) => void;
   onCheck?: (domain: string, status: string) => void;
   onCycle?: (cycle: number) => void;
+  onNotifyError?: (message: string) => void;
 }
 
 export class DomainWatcher {
@@ -19,6 +20,7 @@ export class DomainWatcher {
   private timer: ReturnType<typeof setInterval> | null = null;
   private cycle = 0;
   private _running = false;
+  private lastStatus = new Map<string, string>();
 
   constructor(config: WatchConfig) {
     this.config = {
@@ -31,6 +33,7 @@ export class DomainWatcher {
 
   async checkOnce(): Promise<Map<string, string>> {
     const results = new Map<string, string>();
+    const news: FoundDomain[] = [];
 
     for (const domain of this.config.domains) {
       this.config.onCheck?.(domain, "checking");
@@ -48,13 +51,16 @@ export class DomainWatcher {
 
       if ((status === "available" || status === "expired") && this.config.notify) {
         this.config.onAvailable?.(domain);
-        sendDesktopNotification(domain, status);
+        // Only when it changed, so that an expired domain does not cause a message every hour
+        if (this.lastStatus.get(domain) !== status) news.push({ domain, status });
       }
+      this.lastStatus.set(domain, status);
 
       // Rate limit
       await new Promise((r) => setTimeout(r, 2000));
     }
 
+    if (news.length > 0) await notify(describeFound(news), { onError: this.config.onNotifyError });
     return results;
   }
 
@@ -92,24 +98,6 @@ export class DomainWatcher {
     this.cycle++;
     this.config.onCycle?.(this.cycle);
     await this.checkOnce();
-  }
-}
-
-function sendDesktopNotification(domain: string, status: string) {
-  const title = "Domain Sniper";
-  const rawMsg = status === "available"
-    ? `${domain} is AVAILABLE!`
-    : `${domain} has EXPIRED and may be available soon`;
-
-  // Strip double quotes and backslashes to prevent osascript injection
-  const msg = rawMsg.replace(/["\\]/g, "");
-
-  // macOS notification
-  try {
-    const script = `display notification "${msg}" with title "${title}" sound name "Glass"`;
-    execFile("osascript", ["-e", script], () => {});
-  } catch {
-    // Notification failed silently
   }
 }
 

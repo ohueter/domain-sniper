@@ -1,5 +1,5 @@
 export interface WebhookPayload {
-  domain: string;
+  domain: string | null; // null if it is about several domains
   status: string;
   timestamp: string;
   details?: Record<string, unknown>;

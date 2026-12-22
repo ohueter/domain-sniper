@@ -9,6 +9,7 @@ import { getPriceBlock, registerDomain, type RegistrarConfig } from "../src/core
 import { closeDb, getSnipe, setDbPath } from "../src/core/db.js";
 import { SnipeEngine, snipeDomain } from "../src/core/features/snipe.js";
 import { createDropCatcher } from "../src/core/features/drop-catch.js";
+import { DomainWatcher } from "../src/core/features/watch.js";
 import { parseMaxPrice } from "../src/core/validate.js";
 import { installFakeInwx, type FakeInwx } from "./helpers/fake-inwx.js";
 
@@ -140,6 +141,26 @@ describe("snipe engine", () => {
       delete process.env.WEBHOOK_URL;
     }
   });
+});
+
+describe("watch mode", () => {
+  test("sends one message for all news of a cycle, and none if nothing changed", async () => {
+    const messages: string[] = [];
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      messages.push(JSON.parse(String(init?.body)).details.message);
+      return new Response("ok");
+    }) as unknown as typeof fetch;
+    process.env.WEBHOOK_URL = "https://example.org/hook";
+    try {
+      const watcher = new DomainWatcher({ domains: ["a.invalid", "b.invalid"], intervalMs: 3600000, notify: true });
+      await watcher.checkOnce();
+      expect(messages).toEqual(["2 domains found:\na.invalid: available\nb.invalid: available"]);
+      await watcher.checkOnce();
+      expect(messages).toHaveLength(1);
+    } finally {
+      delete process.env.WEBHOOK_URL;
+    }
+  }, 20_000);
 });
 
 describe("interactive app", () => {

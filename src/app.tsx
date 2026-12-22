@@ -938,6 +938,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
               onCheck: (domain, status) => log(`[watch] ${domain}: ${status}`, status === "available" ? theme.primary : theme.textMuted),
               onCycle: (cycle) => { setWatchCycle(cycle); log(`━━━ Watch cycle #${cycle} ━━━`, theme.info); },
               onAvailable: (domain) => log(`🔔 ${domain} is AVAILABLE!`, theme.primary),
+              onNotifyError: (message) => log(message, theme.error),
             });
             setWatcher(w);
             w.start();

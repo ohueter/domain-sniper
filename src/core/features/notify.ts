@@ -10,10 +10,18 @@ import { loadConfig } from "./config.js";
 import { detectWebhookService, sendWebhook, type WebhookPayload, type WebhookService } from "./webhooks.js";
 
 export interface Notification {
-  domain: string;
+  /** null if it is about several domains */
+  domain: string | null;
   status: string;
   /** Complete sentence that is also understandable without domain and status. */
   message: string;
+  /** For notifications about several domains */
+  domains?: FoundDomain[];
+}
+
+export interface FoundDomain {
+  domain: string;
+  status: string;
 }
 
 export interface NotificationResult {
@@ -41,8 +49,11 @@ const SERVICE_NAMES: Record<WebhookService, string> = { slack: "Slack", discord:
 function webhookChannel(url: string, service: WebhookService): NotificationChannel {
   return {
     name: SERVICE_NAMES[service],
-    send: async ({ domain, status, message }) => {
-      const payload: WebhookPayload = { domain, status, timestamp: new Date().toISOString(), details: { message } };
+    send: async ({ domain, status, message, domains }) => {
+      const payload: WebhookPayload = {
+        domain, status, timestamp: new Date().toISOString(),
+        details: { message, ...(domains ? { domains } : {}) },
+      };
       const { success, error } = await sendWebhook(url, payload, service);
       // The address is a secret, and some errors quote it
       if (!success) throw new Error((error ?? "Unknown error").replaceAll(url, "(address hidden)"));
@@ -88,6 +99,19 @@ export async function notify(
     if (error) options.onError?.(`${channel} notification failed: ${error}`);
   }
   return results;
+}
+
+const MAX_LISTED_DOMAINS = 40;
+
+/** One notification for everything found, because services limit how many messages they accept. */
+export function describeFound(found: FoundDomain[]): Notification {
+  const [first] = found;
+  if (first && found.length === 1) {
+    return { ...first, message: `${first.domain} ${first.status === "expired" ? "has expired and may become available soon" : `is ${first.status}`}` };
+  }
+  const lines = found.slice(0, MAX_LISTED_DOMAINS).map((d) => `${d.domain}: ${d.status}`);
+  if (found.length > lines.length) lines.push(`… and ${found.length - lines.length} more`);
+  return { domain: null, status: "found", message: `${found.length} domains found:\n${lines.join("\n")}`, domains: found };
 }
 
 function showOnDesktop(message: string): void {

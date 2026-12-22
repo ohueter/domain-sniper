@@ -1,5 +1,5 @@
 import { test, expect, describe, beforeEach, afterEach } from "bun:test";
-import { notify } from "../src/core/features/notify.js";
+import { describeFound, notify } from "../src/core/features/notify.js";
 import { detectWebhookService, sendWebhook } from "../src/core/features/webhooks.js";
 
 const SLACK = "https://hooks.slack.com/services/T0/B0/secret";
@@ -99,5 +99,21 @@ describe("channels", () => {
 
     answer = (url) => { throw new Error(`cannot reach ${url}`); };
     expect((await send())[0]!.error).toBe("cannot reach (address hidden)");
+  });
+});
+
+describe("describeFound", () => {
+  test("one domain is described in a sentence", () => {
+    expect(describeFound([{ domain: "a.com", status: "available" }])).toEqual({ domain: "a.com", status: "available", message: "a.com is available" });
+    expect(describeFound([{ domain: "a.com", status: "expired" }]).message).toContain("has expired");
+  });
+
+  test("several domains share one notification, and long lists are cut", () => {
+    const found = Array.from({ length: 100 }, (_, i) => ({ domain: `d${i}.com`, status: "available" }));
+    const { domain, message, domains } = describeFound(found);
+    expect(domain).toBeNull();
+    expect(message).toStartWith("100 domains found:\nd0.com: available\n");
+    expect(message).toEndWith("… and 60 more");
+    expect(domains).toHaveLength(100);
   });
 });
