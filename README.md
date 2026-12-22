@@ -240,7 +240,7 @@ INWX_PASSWORD=your-sandbox-password
 ```
 
 - The domain owner is the default registrant of your account, or the contact set in `INWX_REGISTRANT_ID`. The other contacts are your account's defaults, or the owner if there are none.
-- To register `.md` and `.it`, companies need `INWX_VAT_NUMBER` and private persons `INWX_ID_NUMBER` (ID card or passport). They are only sent for TLDs that require them.
+- Some TLDs, such as `.md` and `.it`, need `INWX_ID_NUMBER` (ID card or passport) from private persons or `INWX_VAT_NUMBER` from companies. They are only sent for TLDs that require them. See the [requirements by TLD](#appendix-inwx-requirements-by-tld).
 - For `.dev`, `.app` and similar TLDs, the app confirms to INWX that you know that browsers open websites there only over HTTPS.
 - New domains use the default nameservers of your account. Add the DNS records at INWX to connect a website or email.
 - Domains are renewed (and charged) automatically. Set `INWX_RENEWAL_MODE=AUTOEXPIRE` to let them expire instead.
@@ -294,3 +294,70 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/SECURITY.md](docs/SEC
 ## License
 
 MIT
+
+## Appendix: INWX requirements by TLD
+
+Most TLDs need nothing extra, including `.com`, `.net`, `.org`, `.io`, `.ai`, `.co`, `.me`, `.de`, `.at`, `.ch`, `.nl`, `.fr` and `.eu`. The others are listed here for owners who live in the EU, but not in the TLD's own country. Owners elsewhere may need other values, such as an Italian tax code for `.it`.
+
+As of December 2026, according to the INWX sandbox. INWX can change these rules, and registries may have further conditions.
+
+### Covered by a setting
+
+| Setting | Owner | TLDs |
+|---|---|---|
+| `INWX_ID_NUMBER` | private person | `.al` `.ao` `.ax` `.ba` `.by` `.it` `.lk` `.ma` `.md` `.nu` `.pa` `.ro` `.rs` `.se` `.sg` `.uz` |
+| `INWX_VAT_NUMBER` | company | `.ao` `.az` `.ba` `.gw` `.hr` `.it` `.lv` `.md` `.pt` `.rs` `.uz` |
+| `INWX_VAT_NUMBER` | private person | `.gw` |
+| both | company | `.al` |
+| none, confirmed automatically | anyone | HTTPS-only TLDs: `.app` `.boo` `.dad` `.day` `.dev` `.eat` `.esq` `.fly` `.foo` `.here` `.ing` `.meme` `.mov` `.nexus` `.page` `.phd` `.prof` `.rsvp` `.zip` |
+
+Endings below these TLDs, such as `.co.it`, usually need the same. If a value is missing, INWX refuses the order and the app names the setting.
+
+### Not covered
+
+These need values that the app cannot send, so register them on the INWX website. The table names only those values; an ID or VAT number may be needed as well. "OK" means that this kind of owner can use the app, with the setting from the table above if it is listed there.
+
+| TLDs | Company | Private person |
+|---|---|---|
+| `.ax` `.lk` `.nu` `.ro` `.se` `.sg` | company number | OK |
+| `.lt` `.tw` | company number | OK |
+| `.ma` | tax number | OK |
+| `.tr` | tax number and tax office | OK |
+| `.az` `.pt` | OK | tax number |
+| `.ru` `.su` | OK | date of birth, issuer and issue date of the ID |
+| `.cy` `.fi` | company number | date of birth |
+| `.no` | company number | Norwegian personal identifier |
+| `.rio` | Brazilian company tax number | Brazilian personal tax number |
+| `.th` | company number | company number |
+| `.kg` | tax number | tax number, issuer and issue date of the ID |
+| `.sm` | legal representative | tax number, date and city of birth |
+| `.ee` | company number, dates of birth of the admin and tech contacts | dates of birth of the owner, admin and tech contacts |
+| `.moscow` | tax number, date of birth and ID of the admin contact | the same, and the owner's date of birth |
+| `.vn` | company number, ID of the admin contact | ID of the admin contact |
+| `.bg` | ID of the admin contact, two confirmations | ID of the admin contact, one confirmation |
+| `.cn` | company number, one confirmation | one confirmation |
+| `.hk` | industry, country of the ID | country of the ID |
+| `.ir` | details of the company's registration | issuer and country of the ID |
+| `.ve` | company number, trademark number | trademark number |
+| `.ua` | trademark number | trademark number |
+| `.es` | Spanish ID fields of all contacts | Spanish ID fields of all contacts |
+| `.au` | company number, eligibility details | company number, eligibility details |
+| `.us` | intended use and connection to the US | intended use and connection to the US |
+| `.ca` `.ie` | type of owner | type of owner |
+| `.swiss` | intended use, Swiss company ID | intended use, Swiss personal ID |
+| `.zuerich` | company ID | company ID |
+| `.ni` `.py` | intended use, company number | intended use |
+| `.barcelona` `.cat` `.dj` `.eus` `.gal` `.madrid` `.quebec` `.radio` `.scot` `.sport` | intended use | intended use |
+| `.gm` | intended use, one confirmation | intended use, one confirmation |
+| `.dk` | two confirmations | two confirmations |
+| `.hu` `.mk` | consent to a trustee | consent to a trustee |
+| `.ae` `.bank` `.channel` `.coop` `.gay` `.insurance` `.music` `.new` `.ngo` `.ong` `.travel` | confirmation that you meet the registry's conditions | confirmation that you meet the registry's conditions |
+| `.aero` | ID and key from the registry | ID and key from the registry |
+
+### Look up a TLD
+
+This prints the current rules for a TLD, here `.md`. It uses the INWX login from `.env` and does not order anything:
+
+```bash
+bun -e 'import { InwxClient } from "./src/core/inwx.ts"; import { loadConfigFromEnv } from "./src/core/registrar.ts"; const inwx = new InwxClient(loadConfigFromEnv()); console.log(JSON.stringify((await inwx.call("domain.getextradatarules", { tld: "md" })).resData, null, 2)); await inwx.logout()'
+```
