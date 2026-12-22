@@ -39,10 +39,12 @@ const PHASE_INTERVALS: Record<SnipePhase, number> = {
 const TICK_MS = 30_000;
 
 /**
- * These registries have no RDAP and do not announce when a domain drops, so it is checked every
- * minute. While it is in use, a DNS request to the registry is enough. Whois follows when it is
- * missing there or has expired.
+ * Without an expiry date, nothing announces that a domain drops. The registry's DNS server is then
+ * asked every minute, which is cheap, and a full lookup follows when the domain is missing there.
+ * Registries hold deleted domains back for weeks, so that lookup is repeated less often.
  */
+const DNS_MS = 60_000;
+/** Here, that lookup is repeated every minute as well, and DNS is asked even with an expiry date. */
 const MINUTE_TLDS = new Set(["de", "md"]);
 const MINUTE_MS = 60_000;
 /** Back to the normal intervals for this long when the whois server says that we ask too often. */
@@ -62,6 +64,7 @@ export class SnipeEngine {
   private order: Promise<void> | null = null; // the one in progress
   private lookupFailures = new Map<string, number>(); // in a row, by domain
   private takenAnswers = new Map<string, number>(); // in a row, by domain that was about to drop
+  private lastDnsCheck = new Map<string, number>(); // by domain
   private refusedUntil = new Map<string, number>(); // by TLD
   private refusedOrders = new Set<string>(); // domains whose refused order was reported
 
@@ -134,9 +137,15 @@ export class SnipeEngine {
     if (elapsed >= PHASE_INTERVALS[phase]) return true;
 
     const tld = getTld(snipe.domain);
-    if (!MINUTE_TLDS.has(tld) || elapsed < MINUTE_MS || (this.refusedUntil.get(tld) ?? 0) > Date.now()) return false;
-    if (phase !== "hourly") return true;
-    // Without an answer from DNS, whois has to tell
+    if ((this.refusedUntil.get(tld) ?? 0) > Date.now()) return false;
+    const everyMinute = MINUTE_TLDS.has(tld);
+    if (everyMinute && phase !== "hourly") return elapsed >= MINUTE_MS;
+    if (phase !== "hourly" || (!everyMinute && snipe.expiry_date)) return false;
+    if (elapsed < (everyMinute ? MINUTE_MS : PHASE_INTERVALS.frequent)) return false;
+
+    if (Date.now() - (this.lastDnsCheck.get(snipe.domain) ?? 0) + TICK_MS / 2 < DNS_MS) return false;
+    this.lastDnsCheck.set(snipe.domain, Date.now());
+    // Without an answer from DNS, the full lookup has to tell
     return !(await isInRegistryDns(snipe.domain).catch(() => false));
   }
 
@@ -180,10 +189,10 @@ export class SnipeEngine {
         // Domain is expired — ramp up checking
         const currentPhase = snipe.phase as SnipePhase;
 
-        // Check for pending delete indicators
-        const isPendingDelete = whois.status.some((s: string) =>
-          s.toLowerCase().includes("pendingdelete") || s.toLowerCase().includes("pending delete")
-        );
+        // The last days before the drop. In the weeks before, while the owner can still restore the
+        // domain, registries report "redemption period" as well.
+        const status = whois.status.join().toLowerCase().replace(/\s/g, "");
+        const isPendingDelete = status.includes("pendingdelete") && !status.includes("redemptionperiod");
 
         if (isPendingDelete) {
           // About to drop — go aggressive
@@ -201,10 +210,10 @@ export class SnipeEngine {
           }
         }
 
-        updateSnipeCheck(domain, whois.expired ? "expired" : "taken");
+        updateSnipeCheck(domain, "expired", whois.expiryDate);
       } else {
         // Still registered and active
-        updateSnipeCheck(domain, "taken");
+        updateSnipeCheck(domain, "taken", whois.expiryDate);
 
         if (snipe.phase !== "hourly") {
           const answers = (this.takenAnswers.get(domain) ?? 0) + 1;

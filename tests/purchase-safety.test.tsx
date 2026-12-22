@@ -180,6 +180,28 @@ describe("snipe engine", () => {
     }
   });
 
+  test("checks every 30s only in the last days, and remembers the expiry date", async () => {
+    const path = process.env.PATH;
+    const bin = mkdtempSync(join(tmpdir(), "domain-sniper-test-"));
+    const statusIs = (status: string) => {
+      writeFileSync(join(bin, "whois"), `#!/bin/sh\necho 'Expiry Date: 2020-01-01'\necho 'Status: ${status}'\n`);
+      chmodSync(join(bin, "whois"), 0o755);
+    };
+    process.env.PATH = `${bin}:${path}`;
+    try {
+      const engine = new SnipeEngine({ registrarConfig: config });
+      (engine as any).notify = async () => {};
+      const check = async () => { await (engine as any).checkDomain(getSnipe("dropping.com")); return getSnipe("dropping.com"); };
+      snipeDomain("dropping.com");
+      statusIs("pendingDelete / redemptionPeriod");
+      expect(await check()).toMatchObject({ phase: "frequent", expiry_date: "2020-01-01" });
+      statusIs("pendingDelete");
+      expect((await check()).phase).toBe("aggressive");
+    } finally {
+      process.env.PATH = path;
+    }
+  });
+
   test("failed lookups are shown and reported once, and never count as taken", async () => {
     const path = process.env.PATH;
     const bin = mkdtempSync(join(tmpdir(), "domain-sniper-test-"));

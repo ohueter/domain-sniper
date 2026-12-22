@@ -273,14 +273,17 @@ INWX_SANDBOX_TEST=1 bun test tests/inwx.sandbox.test.ts
 
 ## How often snipes are checked
 
-| Domain | Interval |
+| Domain | Lookup (RDAP or whois) |
 |---|---|
-| in use | 1 hour |
-| expired | 5 minutes |
-| about to be deleted ("pending delete") | 30 seconds |
-| `.de` and `.md` | 1 minute |
+| in use | every hour |
+| expired, or deleted but still restorable | every 5 minutes |
+| about to be released ("pending delete") | every 30 seconds |
 
-The `.de` and `.md` registries do not announce when a domain drops, so these are checked every minute from the start. While the domain is in use, this is only a DNS request to the registry. Whois is asked every minute once the domain is missing there or has expired. If the registry replies that this is too often, the normal intervals apply for an hour.
+Some registries, such as those of `.at`, `.be`, `.ch`, `.eu` and `.nl`, do not publish an expiry date, so nothing announces a drop. For these domains, the app also asks the registry's DNS server every minute whether the domain still exists. Once it is missing there, a lookup follows every 5 minutes.
+
+For `.de` and `.md`, the DNS server is always asked, and the lookup follows every minute once the domain is missing there or has expired.
+
+If a registry replies that the app asks too often, only the intervals in the table apply for an hour.
 
 A deleted `.de` domain is held back for about 30 days before anyone can register it.
 

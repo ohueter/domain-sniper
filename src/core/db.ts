@@ -1287,8 +1287,9 @@ export function updateSnipeStatus(domain: string, status: SnipeStatus, phase?: S
   }
 }
 
-export function updateSnipeCheck(domain: string, lastStatus: string): void {
-  getDb().run("UPDATE snipes SET check_count = check_count + 1, last_checked = datetime('now'), last_status = ?, updated_at = datetime('now') WHERE domain = ?", [lastStatus, domain]);
+/** @param expiryDate from this check, if the registry tells it; otherwise the known one stays */
+export function updateSnipeCheck(domain: string, lastStatus: string, expiryDate: string | null = null): void {
+  getDb().run("UPDATE snipes SET check_count = check_count + 1, last_checked = datetime('now'), last_status = ?, expiry_date = COALESCE(?, expiry_date), updated_at = datetime('now') WHERE domain = ?", [lastStatus, expiryDate, domain]);
 }
 
 export function markSnipeRegistered(domain: string): void {

@@ -90,6 +90,7 @@ export function parseWhoisResponse(domain: string, raw: string): WhoisResult {
         lower.startsWith("expiration date:") ||
         lower.startsWith("expires:") ||
         lower.startsWith("expires on:") || // .md
+        lower.startsWith("expire date:") || // .it
         lower.startsWith("expiry date:") ||
         lower.startsWith("paid-till:") ||
         lower.startsWith("expire:"))
