@@ -329,6 +329,43 @@ async function getNameservers(client: InwxClient, account: Record<string, unknow
   }
 }
 
+/** The value for a TLD-specific field that INWX reported as missing. */
+function getExtraValue(field: string, config: RegistrarConfig): string | true {
+  // .dev, .app and others: browsers open websites on these TLDs only over HTTPS
+  if (field.startsWith("ACKNOWLEDGE-SECURE-ONLY-")) return true;
+  const fail = (hint: string) => new InwxError("domain.create", CODE_PARAMETER_MISSING, hint);
+  if (field === "VAT-NUMBER") {
+    if (config.vatNumber) return config.vatNumber;
+    throw fail("This TLD needs the VAT number of the owner — set INWX_VAT_NUMBER");
+  }
+  if (field === "IDCARD-OR-PASSPORT-NUMBER") {
+    if (config.idNumber) return config.idNumber;
+    throw fail("This TLD needs the ID card or passport number of the owner — set INWX_ID_NUMBER");
+  }
+  throw fail(`This TLD needs ${field}, which is not supported — register the domain on the INWX website`);
+}
+
+/**
+ * Orders the domain. Fields that only some TLDs need are sent only if INWX asks for them, so
+ * that personal data does not go to registries that do not need it. INWX has refused the order
+ * when it asks, so ordering again is safe.
+ */
+async function createDomain(client: InwxClient, order: Record<string, unknown>, config: RegistrarConfig) {
+  const extData: Record<string, string | true> = {};
+  for (;;) {
+    try {
+      const params = Object.keys(extData).length > 0 ? { ...order, extData } : order;
+      return await client.call("domain.create", params, CREATE_TIMEOUT_MS);
+    } catch (err: unknown) {
+      if (!(err instanceof InwxError) || err.code !== CODE_PARAMETER_MISSING) throw err;
+      // Fields for extData are in capitals, with a hyphen
+      const missing = (err.message.match(/\b[A-Z]+(?:-[A-Z]+)+\b/g) ?? []).filter((field) => !(field in extData));
+      if (missing.length === 0) throw err;
+      for (const field of missing) extData[field] = getExtraValue(field, config);
+    }
+  }
+}
+
 export async function inwxRegister(
   domain: string,
   config: RegistrarConfig,
@@ -356,17 +393,7 @@ export async function inwxRegister(
       renewalMode,
       ...(options.agreedPrice !== undefined ? { agreedPrice: options.agreedPrice } : {}),
     };
-    const { code, resData } = await client.call("domain.create", order, CREATE_TIMEOUT_MS)
-      .catch((err: unknown) => {
-        // .md and .it want the VAT number of companies. Send it only where it is asked for;
-        // the first order was refused, so ordering again is safe.
-        const needsVat = err instanceof InwxError && err.code === CODE_PARAMETER_MISSING && err.message.includes("VAT-NUMBER");
-        if (!needsVat) throw err;
-        if (!config.vatNumber) {
-          throw new InwxError("domain.create", err.code, "This TLD needs the VAT number of the owner — set INWX_VAT_NUMBER");
-        }
-        return client.call("domain.create", { ...order, extData: { "VAT-NUMBER": config.vatNumber } }, CREATE_TIMEOUT_MS);
-      });
+    const { code, resData } = await createDomain(client, order, config);
 
     return {
       success: true,

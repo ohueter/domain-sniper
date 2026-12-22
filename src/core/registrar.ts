@@ -38,6 +38,7 @@ export interface RegistrarConfig {
   registrantId?: number; // For INWX: contact ID of the domain owner
   renewalMode?: InwxRenewalMode; // For INWX
   vatNumber?: string; // For INWX: of the domain owner, sent only for TLDs that require it
+  idNumber?: string; // For INWX: ID card or passport number of a private owner, likewise
 }
 
 export interface RegistrationResult {
@@ -476,6 +477,7 @@ function loadInwxConfig(): RegistrarConfig | null {
     // An invalid ID becomes NaN and is rejected when registering
     registrantId: process.env.INWX_REGISTRANT_ID ? Number(process.env.INWX_REGISTRANT_ID) : undefined,
     vatNumber: process.env.INWX_VAT_NUMBER?.replace(/\s/g, "") || undefined,
+    idNumber: process.env.INWX_ID_NUMBER?.replace(/\s/g, "") || undefined,
     // An unknown mode is kept and rejected when registering, so a typo never turns on paid renewals
     renewalMode: renewalMode ? (renewalMode as InwxRenewalMode) : undefined,
   };

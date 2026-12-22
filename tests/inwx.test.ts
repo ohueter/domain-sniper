@@ -165,6 +165,29 @@ describe("registration", () => {
     expect(orders()).toHaveLength(4);
   });
 
+  test("sends the ID number of private owners only when INWX asks for it", async () => {
+    api.on["domain.create"] = (c) => (c.params.extData as any)?.["IDCARD-OR-PASSPORT-NUMBER"] ? { code: 1000, resData: { roId: 5 } }
+      : { code: 2003, msg: "Required parameter missing", reason: "The following parameter is missing: IDCARD-OR-PASSPORT-NUMBER" };
+    expect((await registerDomain("a.it", { ...config, idNumber: "L01X00T47", vatNumber: "DE1" })).success).toBe(true);
+    expect(api.calls.at(-1)!.params.extData).toEqual({ "IDCARD-OR-PASSPORT-NUMBER": "L01X00T47" });
+    expect((await registerDomain("a.it", config)).error).toContain("set INWX_ID_NUMBER");
+  });
+
+  test("confirms HTTPS-only TLDs, and gives up on fields it does not know", async () => {
+    const missing = (field: string) => ({ code: 2003, msg: "Required parameter missing", reason: `The following parameter is missing: ${field}` });
+    api.on["domain.create"] = (c) => (c.params.extData as any)?.["ACKNOWLEDGE-SECURE-ONLY-DEV"] === true
+      ? { code: 1000, resData: { roId: 5 } } : missing("ACKNOWLEDGE-SECURE-ONLY-DEV");
+    expect((await registerDomain("a.dev", config)).success).toBe(true);
+
+    api.on["domain.create"] = () => missing("ACKNOWLEDGE-SECURE-ONLY-APP");
+    const before = api.calls.filter((c) => c.method === "domain.create").length;
+    expect((await registerDomain("a.app", config)).success).toBe(false); // still refused: no endless loop
+    expect(api.calls.filter((c) => c.method === "domain.create").length - before).toBe(2);
+
+    api.on["domain.create"] = () => missing("IT-CODICE-FISCALE");
+    expect((await registerDomain("a.it", config)).error).toContain("IT-CODICE-FISCALE, which is not supported");
+  });
+
   test("still tries to register when there are no default nameservers", async () => {
     api.on["nameserverset.info"] = () => ({ code: 2303, msg: "Object does not exist" });
     expect((await registerDomain("a.com", config)).success).toBe(true);
@@ -212,6 +235,7 @@ describe("configuration", () => {
     expect(api.count("domain.create")).toBe(0);
     expect(load({ INWX_RENEWAL_MODE: " autoexpire " })?.renewalMode).toBe("AUTOEXPIRE");
     expect(load({ INWX_RENEWAL_MODE: "" })?.renewalMode).toBeUndefined();
+    expect(load({ INWX_ID_NUMBER: " L01X 00T47" })?.idNumber).toBe("L01X00T47");
     expect(load({ INWX_VAT_NUMBER: "DE 123 456 789" })?.vatNumber).toBe("DE123456789");
   });
 
