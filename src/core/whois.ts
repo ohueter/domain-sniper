@@ -1,7 +1,7 @@
 import { execFile } from "child_process";
 import { promisify } from "util";
 import { assertValidDomain, isValidDomain } from "./validate.js";
-import { rdapLookup } from "./features/rdap.js";
+import { rdapLookup, type RdapResult } from "./features/rdap.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -167,43 +167,28 @@ function isConclusive(r: WhoisResult): boolean {
 
 const REFUSED = /not permitted|limit (was |is |has been )?exceeded|quota|too many (requests|queries)|try again later|access denied/i;
 
-const WHOIS_RETRY_MS = 10 * 60_000;
-/** TLDs whose whois server did not answer, and when to try it again. Failing takes up to 20 seconds. */
-const whoisDownUntil = new Map<string, number>();
-
 /**
- * Look up a domain with whois, or with its successor RDAP if whois gives no usable answer:
- * some registries have turned whois off, refuse requests, or are down.
+ * Look up a domain with RDAP, the successor of whois, or with whois if RDAP gives no answer.
+ * RDAP is faster and has one format for all registries, but many country TLDs do not offer it.
+ *
+ * @param rdap the RDAP answer, if the caller already has it
  */
-export async function whoisLookup(domain: string): Promise<WhoisResult> {
+export async function whoisLookup(domain: string, rdap?: RdapResult): Promise<WhoisResult> {
   assertValidDomain(domain);
-  const tld = domain.split(".").pop()!.toLowerCase();
-
-  const isDown = (whoisDownUntil.get(tld) ?? 0) > Date.now();
-  if (isDown) {
-    const rdap = await lookupWithRdap(domain);
-    if (!rdap.error) return rdap;
-  }
+  const answer = fromRdap(rdap ?? (await rdapLookup(domain)));
+  if (!answer.error) return answer;
 
   const whois = await runWhois(domain);
-  if (!whois.error && isConclusive(whois)) {
-    whoisDownUntil.delete(tld);
-    return whois;
+  if (!whois.error && !isConclusive(whois) && REFUSED.test(registryAnswer(whois.rawText))) {
+    whois.error = "WHOIS server refused the request";
   }
-  if (!whois.error && REFUSED.test(registryAnswer(whois.rawText))) whois.error = "WHOIS server refused the request";
-  if (whois.error) whoisDownUntil.set(tld, Date.now() + WHOIS_RETRY_MS);
-  if (isDown) return whois; // RDAP was already tried
-
-  const rdap = await lookupWithRdap(domain);
-  if (!rdap.error) return rdap;
-  // An answer in an unknown format, without RDAP to check it: most likely the domain is taken
-  return whois.error ? { ...whois, error: `${whois.error}; RDAP: ${rdap.error}` } : whois;
+  // Without an error but in an unknown format: most likely the domain is taken
+  return whois.error ? { ...whois, error: `${whois.error}; RDAP: ${answer.error}` } : whois;
 }
 
-async function lookupWithRdap(domain: string): Promise<WhoisResult> {
-  const rdap = await rdapLookup(domain);
+function fromRdap(rdap: RdapResult): WhoisResult {
   const result: WhoisResult = {
-    ...emptyResult(domain),
+    ...emptyResult(rdap.domain),
     available: rdap.available,
     expiryDate: rdap.expiryDate,
     registrar: rdap.registrar,
@@ -241,28 +226,31 @@ function parseOrFail(domain: string, raw: string): WhoisResult {
 
 /**
  * Verify domain availability using multiple methods to avoid false positives
+ *
+ * @param lookup the result of whoisLookup, if the caller already has it
  */
 export async function verifyAvailability(
-  domain: string
+  domain: string,
+  lookup?: WhoisResult
 ): Promise<{ available: boolean; confidence: "high" | "medium" | "low"; checks: string[] }> {
   assertValidDomain(domain);
   const checks: string[] = [];
   let availableCount = 0;
   let totalChecks = 0;
 
-  // Check 1: WHOIS lookup
-  const whois = await whoisLookup(domain);
+  // Check 1: registry lookup
+  const whois = lookup ?? (await whoisLookup(domain));
   totalChecks++;
   if (whois.available) {
     availableCount++;
-    checks.push("✓ WHOIS: Domain not found in registry");
+    checks.push("✓ Registry: Domain not found in registry");
   } else if (whois.expired) {
     availableCount += 0.5;
-    checks.push("⚠ WHOIS: Domain expired (may be in grace period)");
+    checks.push("⚠ Registry: Domain expired (may be in grace period)");
   } else if (whois.error) {
-    checks.push(`⚠ WHOIS: Lookup failed (${whois.error})`);
+    checks.push(`⚠ Registry: Lookup failed (${whois.error})`);
   } else {
-    checks.push("✗ WHOIS: Domain is registered");
+    checks.push("✗ Registry: Domain is registered");
   }
 
   // Check 2: DNS resolution check

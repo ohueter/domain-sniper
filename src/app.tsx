@@ -140,11 +140,12 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
       status: "checking",
     };
     try {
-      const whois = await whoisLookup(domain);
+      const rdap = await rdapLookup(domain);
+      const whois = await whoisLookup(domain, rdap);
       entry.whois = whois;
       if (whois.error) { entry.status = "error"; entry.error = whois.error; log(`ERR ${domain}: ${whois.error}`, theme.error); return entry; }
 
-      const verification = await verifyAvailability(domain);
+      const verification = await verifyAvailability(domain, whois);
       entry.verification = verification;
 
       if (registrarConfig?.apiKey) {
@@ -162,11 +163,10 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
       else { entry.status = "taken"; log(`✕ TAKEN ${domain}`, theme.textDisabled); }
 
       // New features — run in parallel, don't block on failures
-      const [dns, probe, wayback, rdap, ssl, subdomains, marketplace, social, techStack, blacklist, backlinks] = await Promise.all([
+      const [dns, probe, wayback, ssl, subdomains, marketplace, social, techStack, blacklist, backlinks] = await Promise.all([
         lookupDns(domain).catch(() => null),
         httpProbe(domain).catch(() => null),
         checkWayback(domain).catch(() => null),
-        rdapLookup(domain).catch(() => null),
         checkSsl(domain).catch(() => null),
         discoverSubdomains(domain).catch(() => null),
         checkMarketplaces(domain).catch(() => null),

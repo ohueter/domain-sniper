@@ -39,7 +39,7 @@ export class DomainWatcher {
       this.config.onCheck?.(domain, "checking");
 
       const whois = await whoisLookup(domain);
-      const verify = await verifyAvailability(domain);
+      const verify = await verifyAvailability(domain, whois);
 
       let status = "taken";
       if (whois.error) status = "could not be checked";

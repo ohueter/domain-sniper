@@ -647,12 +647,13 @@ program
       console.log(`\n\x1b[1m=== RECON: ${domain} ===\x1b[0m\n`);
     }
 
+    const rdapRequest = rdapLookup(domain);
     const results = await Promise.allSettled([
-      whoisLookup(domain),
+      rdapRequest.then((answer) => whoisLookup(domain, answer)),
       lookupDns(domain),
       httpProbe(domain),
       checkWayback(domain),
-      rdapLookup(domain),
+      rdapRequest,
       checkSsl(domain),
       checkSocialMedia(domain),
       detectTechStack(domain),
@@ -1467,7 +1468,7 @@ async function runHeadless(domains: string[], options: CliOptions) {
     }
 
     const whois = await whoisLookup(domain);
-    const verification = await verifyAvailability(domain);
+    const verification = await verifyAvailability(domain, whois);
 
     let status = "TAKEN";
     let available = false;

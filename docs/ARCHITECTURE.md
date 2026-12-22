@@ -19,7 +19,7 @@ core/
 ├── db.ts              SQLite database (domains, scans, sessions, portfolio, cache, snipes)
 ├── types.ts           Shared type definitions (DomainEntry, 25+ interfaces)
 ├── validate.ts        Input validation (domain regex, path confinement, session IDs)
-├── whois.ts           WHOIS lookup + DNS verification
+├── whois.ts           RDAP lookup with WHOIS fallback + DNS verification
 ├── registrar.ts       GoDaddy / Namecheap / Cloudflare API integrations, price limits
 ├── inwx.ts            INWX API client (sandbox by default)
 ├── theme.ts           Color palette + status styling

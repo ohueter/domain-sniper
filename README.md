@@ -47,7 +47,7 @@ domsniper snipe run
 ## Features
 
 ### Domain Intelligence
-- **WHOIS & RDAP** -- Registration, expiry, registrar details
+- **RDAP & WHOIS** -- Registration, expiry, registrar details (RDAP first, WHOIS for TLDs without it)
 - **DNS Records** -- A, AAAA, MX, TXT, CNAME
 - **HTTP Probe** -- Status, redirects, parked domain detection
 - **SSL Certificates** -- Issuer, expiry, SANs, protocol

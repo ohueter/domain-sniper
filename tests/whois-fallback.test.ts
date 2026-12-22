@@ -2,7 +2,9 @@ import { test, expect, describe, beforeAll, beforeEach, afterAll } from "bun:tes
 import { chmodSync, mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { parseWhoisResponse, registryAnswer, whoisLookup } from "../src/core/whois.js";
+import { parseWhoisResponse, registryAnswer, verifyAvailability, whoisLookup } from "../src/core/whois.js";
+import { rdapLookup } from "../src/core/features/rdap.js";
+import { diffWhoisSnapshots } from "../src/core/features/whois-history.js";
 
 const IANA = "% IANA WHOIS server\n\nrefer:        whois.nic.test\n\ndomain:       TEST\nstatus:       ACTIVE\ncreated:      1995-01-01\n";
 
@@ -21,7 +23,7 @@ describe("parsing", () => {
   });
 });
 
-describe("fallback to RDAP", () => {
+describe("RDAP first, then whois", () => {
   const originalFetch = globalThis.fetch;
   const originalPath = process.env.PATH;
   const bin = mkdtempSync(join(tmpdir(), "domain-sniper-whois-"));
@@ -64,10 +66,39 @@ describe("fallback to RDAP", () => {
     });
   });
 
-  test("a broken whois server is not asked again every time", async () => {
-    whoisDoes("exit 1");
-    for (const name of ["a.tb", "b.tb", "c.tb"]) expect((await whoisLookup(name)).available).toBe(true);
+  test("whois is asked only if RDAP fails or the TLD has none", async () => {
+    whoisDoes("echo 'Registrar: From whois'");
+    expect((await whoisLookup("a.tb")).available).toBe(true); // RDAP: 404
+    expect(await whoisCalls()).toBe(0);
+
+    rdap = () => new Response("", { status: 429 });
+    expect(await whoisLookup("a.tb")).toMatchObject({ available: false, registrar: "From whois", error: null });
     expect(await whoisCalls()).toBe(1);
+
+    rdap = () => { throw new Error("must not be asked"); };
+    expect(await whoisLookup("a.nordap")).toMatchObject({ registrar: "From whois", error: null });
+    expect(await whoisCalls()).toBe(2);
+  });
+
+  test("uses answers the caller already has", async () => {
+    whoisDoes("exit 1");
+    let requests = 0;
+    rdap = () => { requests++; return new Response("", { status: 404 }); };
+    const lookup = await whoisLookup("a.tb", await rdapLookup("a.tb"));
+    const verified = await verifyAvailability("a.tb", lookup);
+    expect(verified.checks[0]).toBe("✓ Registry: Domain not found in registry");
+    expect(requests).toBe(1);
+  });
+
+  test("the history does not report differences in notation as changes", () => {
+    const whois = {
+      timestamp: "", domain: "a.tb", registrar: "R", available: false, expired: false, createdDate: null, updatedDate: null,
+      expiryDate: "2099-01-01T00:00:00Z", status: ["clientHold https://icann.org/epp#clientHold", "ok"], nameServers: ["NS.X"],
+    };
+    const fromRdap = { ...whois, expiryDate: "2099-01-01T00:00:00.000+00:00", status: ["client hold", "active"], nameServers: ["ns.x"] };
+    expect(diffWhoisSnapshots(whois, fromRdap)).toEqual([]);
+    const changed = diffWhoisSnapshots(whois, { ...fromRdap, expiryDate: "2100-01-01T00:00:00Z", status: ["pending delete"], nameServers: ["ns.y"] });
+    expect(changed.map((d) => d.field)).toEqual(["expiryDate", "status", "nameServers"]);
   });
 
   test("reports an error, not \"taken\", when both fail or whois refuses", async () => {
@@ -78,8 +109,8 @@ describe("fallback to RDAP", () => {
     expect((await whoisLookup("a.td")).error).toStartWith("WHOIS server refused the request; RDAP:");
   });
 
-  test("RDAP is not needed when whois answers, and an unknown format still counts as taken without it", async () => {
-    rdap = () => { throw new Error("must not matter"); };
+  test("whois alone is enough, and an answer in an unknown format counts as taken", async () => {
+    rdap = () => { throw new Error("offline"); };
     whoisDoes("echo 'No match for domain'");
     expect((await whoisLookup("a.te")).available).toBe(true);
     whoisDoes("echo 'Holder: Somebody'");
