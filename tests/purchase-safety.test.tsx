@@ -120,6 +120,26 @@ describe("snipe engine", () => {
     expect(catcher.running).toBe(false);
     expect(api.count("domain.create")).toBe(0);
   });
+
+  test("drop catch sends its result before it reports success", async () => {
+    const events: string[] = [];
+    const inwx = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (url !== "https://example.org/hook") return inwx(url, init);
+      await Bun.sleep(20);
+      events.push(JSON.parse(String(init?.body)).details.message);
+      return new Response("ok");
+    }) as unknown as typeof fetch;
+    process.env.WEBHOOK_URL = "https://example.org/hook";
+    try {
+      const catcher = createDropCatcher({ domain: "caught.com", registrarConfig: config, onSuccess: () => events.push("done") });
+      (catcher as any)._running = true;
+      await (catcher as any).poll();
+      expect(events).toEqual(["caught.com has been registered via inwx SANDBOX!", "done"]);
+    } finally {
+      delete process.env.WEBHOOK_URL;
+    }
+  });
 });
 
 describe("interactive app", () => {

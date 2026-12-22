@@ -820,6 +820,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
               onStatus: (status: DropCatchStatus) => log(formatDropCatchStatus(status), status.phase === "success" ? theme.primary : status.phase === "failed" ? theme.error : theme.info),
               onSuccess: (d: string) => log(`DROP CAUGHT: ${d}!`, theme.primary),
               onFailed: (d: string, err: string) => log(`Drop catch failed for ${d}: ${err}`, theme.error),
+              onNotifyError: (message: string) => log(message, theme.error),
             });
             void catcher.start();
             log(`Drop catch started for ${domain} (polling every 30s)`, theme.info);

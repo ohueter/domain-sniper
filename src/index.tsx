@@ -573,6 +573,7 @@ program
       onStatus: (s) => console.log(`  ${formatDropCatchStatus(s)}`),
       onSuccess: () => { console.log(`\n  SUCCESS — ${domain} registered!\n`); process.exit(0); },
       onFailed: (_d, err) => { console.log(`\n  FAILED — ${err}\n`); process.exit(1); },
+      onNotifyError: (message) => console.error(`  ⚠ ${message}`),
     });
     await catcher.start();
   });

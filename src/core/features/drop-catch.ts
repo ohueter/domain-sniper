@@ -1,6 +1,7 @@
 import { whoisLookup } from "../whois.js";
-import { registerDomain, type RegistrarConfig } from "../registrar.js";
+import { registerDomain, registrarLabel, type RegistrarConfig } from "../registrar.js";
 import { assertValidDomain } from "../validate.js";
+import { notify } from "./notify.js";
 import { execFile } from "child_process";
 import { promisify } from "util";
 
@@ -14,6 +15,7 @@ export interface DropCatchConfig {
   onStatus?: (status: DropCatchStatus) => void;
   onSuccess?: (domain: string) => void;
   onFailed?: (domain: string, error: string) => void;
+  onNotifyError?: (message: string) => void;
 }
 
 export interface DropCatchStatus {
@@ -57,6 +59,11 @@ export class DropCatcher {
     });
   }
 
+  /** Callers may exit the program in onSuccess and onFailed, so wait for this before calling them. */
+  private async notify(status: "registered" | "failed", message: string): Promise<void> {
+    await notify({ domain: this.config.domain, status, message }, { onError: this.config.onNotifyError });
+  }
+
   async start(): Promise<void> {
     if (this._running) return;
     this._running = true;
@@ -88,6 +95,7 @@ export class DropCatcher {
     if (this.attempt > this.config.maxAttempts) {
       this.emit("expired_timeout", "Max attempts reached, stopping.");
       this.stop();
+      await this.notify("failed", `${this.config.domain} was not caught: it did not become available in time`);
       this.config.onFailed?.(this.config.domain, "Max attempts reached");
       return;
     }
@@ -111,11 +119,13 @@ export class DropCatcher {
           if (result.success) {
             this._succeeded = true;
             this.emit("success", `Successfully registered ${this.config.domain}!`);
-            this.config.onSuccess?.(this.config.domain);
             this.stop();
+            await this.notify("registered", `${this.config.domain} has been registered via ${registrarLabel(this.config.registrarConfig)}!`);
+            this.config.onSuccess?.(this.config.domain);
           } else if (result.priceBlocked) {
             this.emit("failed", `Not registered: ${result.error}`);
             this.stop();
+            await this.notify("failed", `${this.config.domain} is available but was not bought: ${result.error}`);
             this.config.onFailed?.(this.config.domain, result.error || "Price limit");
           } else {
             this.emit("failed", `Registration failed: ${result.error || "Unknown error"}`);
