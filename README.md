@@ -271,6 +271,38 @@ Test the connection, including a sandbox registration:
 INWX_SANDBOX_TEST=1 bun test tests/inwx.sandbox.test.ts
 ```
 
+## Run it on a server with Docker
+
+The container runs the snipe engine around the clock and starts again after a crash or reboot. You need the repository and your `.env` in one folder on the server:
+
+```bash
+docker compose up -d --build
+```
+
+Put values with special characters such as `$` or `#` in single quotes in `.env`: `INWX_PASSWORD='pa$$word#1'`.
+
+| Task | Command |
+|---|---|
+| Open the dashboard | `docker compose exec sniper domsniper` |
+| Add a domain | `docker compose exec sniper domsniper snipe add example.com --max-price 50` |
+| Show the list | `docker compose exec sniper domsniper snipe list` |
+| Test notifications | `docker compose exec sniper domsniper notify test` |
+| Read the log | `docker compose logs -f` |
+| Apply changes to `.env` | `docker compose up -d` |
+| Update | `git pull && docker compose up -d --build` |
+
+- The engine picks up new domains within 30 seconds. You can close the dashboard; the engine keeps running.
+- Domains added with `z` in the dashboard have no price limit. Use `snipe add --max-price` to set one.
+- Drop catch in the dashboard only runs while the dashboard is open. Snipes do not need it.
+- All data is in the Docker volume `data` (`~/.domain-sniper` in the container). It survives updates and `docker compose down`, but **not** `docker compose down -v`.
+- The list on the server is separate from the one on your own computer.
+
+To make a backup:
+
+```bash
+docker compose stop && docker compose cp sniper:/home/bun/.domain-sniper ./backup && docker compose start
+```
+
 ## Architecture
 
 ```

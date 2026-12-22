@@ -1,0 +1,19 @@
+services:
+  sniper:
+    build: .
+    image: domain-sniper
+    init: true
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - data:/home/bun/.domain-sniper
+    # An order in progress is finished before the container stops
+    stop_grace_period: 90s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  data:
