@@ -67,7 +67,9 @@ core/
     ├── watch.ts               Watch mode (hourly monitoring)
     ├── drop-catch.ts          Drop catching (high-frequency polling)
     ├── snipe.ts               Unified snipe pipeline
-    ├── webhooks.ts            Slack/Discord/email notifications
+    ├── notify.ts              Sends notifications to all configured services
+    ├── webhooks.ts            Slack/Discord/JSON webhooks
+    ├── telegram.ts            Telegram bot messages
     ├── whois-history.ts       WHOIS change tracking
     └── expiring-feed.ts       Expiring domains feed
 ```

@@ -7,6 +7,11 @@
 - They are NEVER sent to the marketplace server or any third party
 - The marketplace uses separate Better Auth credentials
 
+### Notifications
+- Webhook addresses and the Telegram bot token are secrets: anyone who has them can post in your channel
+- Keep them in your local `.env` file. `domsniper config` hides the ones stored in the config file
+- Notifications contain domain names and purchase results, and are sent to the services you set up
+
 ### Proxy
 - The HTTP proxy generates a local CA certificate at `~/.domain-sniper/ca/`
 - Only install the CA cert on machines you control

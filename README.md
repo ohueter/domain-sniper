@@ -89,7 +89,7 @@ Actively probes the target's servers. Only use it on domains you are allowed to 
 - **Snipe Engine** -- Watch -> detect expiry -> auto-register -> notify
 - **Watch Mode** -- Hourly monitoring
 - **Drop Catch** -- 30-second polling for pending-delete domains
-- **Webhooks** -- Slack, Discord, email notifications
+- **Notifications** -- Telegram, Slack, Discord, any webhook, macOS desktop
 
 ### HTTP Proxy
 - Intercept and log HTTP traffic
@@ -193,8 +193,41 @@ Key settings:
 ```bash
 # Persistent config
 domsniper config --set concurrency=10
-domsniper config --set notifications.webhookUrl=https://hooks.slack.com/...
 ```
+
+### Notifications
+
+Set any of these in `.env`. Every service you set gets every notification:
+
+| Setting | Service |
+|---|---|
+| `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` | Telegram, see below |
+| `SLACK_WEBHOOK_URL` | Slack incoming webhook |
+| `DISCORD_WEBHOOK_URL` | Discord webhook |
+| `WEBHOOK_URL` | Anything else; receives the data as JSON |
+
+You are notified when
+
+- a sniped domain expires, is about to drop, is bought, or could not be bought
+- a drop catch succeeds or gives up
+- a watched domain (`w`) becomes available or expires
+- a scan in the TUI finds available or expired domains (one message per scan)
+
+macOS also shows desktop notifications, except for scans. Send a test message to every service with:
+
+```bash
+domsniper notify test
+```
+
+Keep these values secret: anyone who has them can post in your channel. The older `notifications.webhookUrl` setting of the config file still works.
+
+#### Telegram
+
+1. Send `/newbot` to [@BotFather](https://t.me/BotFather) and put the token it gives you in `.env` as `TELEGRAM_BOT_TOKEN`.
+2. Choose where the messages should go:
+   - **Private chat:** open your bot and press Start.
+   - **Channel:** add the bot as an administrator who may post messages, then post something in the channel.
+3. Run `domsniper notify test`. It lists the chats your bot can see. Put the ID in `.env` as `TELEGRAM_CHAT_ID` and run it again. For a public channel you can use its `@name` instead.
 
 ### Price limits
 
