@@ -1,7 +1,7 @@
 import { whoisLookup } from "../whois.js";
 import { registerDomain, registrarLabel, type RegistrarConfig } from "../registrar.js";
 import { assertValidDomain } from "../validate.js";
-import { notify } from "./notify.js";
+import { LOOKUP_FAILURES_BEFORE_NOTIFY, notify } from "./notify.js";
 import { execFile } from "child_process";
 import { promisify } from "util";
 
@@ -35,6 +35,7 @@ export class DropCatcher {
   private attempt = 0;
   private _running = false;
   private _succeeded = false;
+  private lookupFailures = 0; // in a row
 
   constructor(config: DropCatchConfig) {
     assertValidDomain(config.domain);
@@ -60,7 +61,7 @@ export class DropCatcher {
   }
 
   /** Callers may exit the program in onSuccess and onFailed, so wait for this before calling them. */
-  private async notify(status: "registered" | "failed", message: string): Promise<void> {
+  private async notify(status: "registered" | "failed" | "unknown", message: string): Promise<void> {
     await notify({ domain: this.config.domain, status, message }, { onError: this.config.onNotifyError });
   }
 
@@ -109,6 +110,16 @@ export class DropCatcher {
 
         // Verify with WHOIS
         const whois = await whoisLookup(this.config.domain);
+
+        if (whois.error) {
+          this.lookupFailures++;
+          this.emit("failed", `Could not check ${this.config.domain}: ${whois.error} (will retry)`);
+          if (this.lookupFailures === LOOKUP_FAILURES_BEFORE_NOTIFY) {
+            await this.notify("unknown", `${this.config.domain} may be available, but could not be checked ${this.lookupFailures} times in a row. Still trying. Reason: ${whois.error}`);
+          }
+          return;
+        }
+        this.lookupFailures = 0;
 
         if (whois.available) {
           this.emit("registering", "Domain is available! Attempting registration...");

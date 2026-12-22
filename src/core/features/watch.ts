@@ -42,7 +42,8 @@ export class DomainWatcher {
       const verify = await verifyAvailability(domain);
 
       let status = "taken";
-      if (whois.available && verify.confidence === "high") status = "available";
+      if (whois.error) status = "could not be checked";
+      else if (whois.available && verify.confidence === "high") status = "available";
       else if (whois.expired) status = "expired";
       else if (whois.available) status = "available";
 
@@ -54,7 +55,7 @@ export class DomainWatcher {
         // Only when it changed, so that an expired domain does not cause a message every hour
         if (this.lastStatus.get(domain) !== status) news.push({ domain, status });
       }
-      this.lastStatus.set(domain, status);
+      if (!whois.error) this.lastStatus.set(domain, status);
 
       // Rate limit
       await new Promise((r) => setTimeout(r, 2000));

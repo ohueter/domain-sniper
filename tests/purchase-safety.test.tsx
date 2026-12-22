@@ -112,6 +112,41 @@ describe("snipe engine", () => {
     expect(() => snipeDomain("a.com", { maxPrice: NaN })).toThrow("positive");
   });
 
+  test("failed lookups are shown and reported once, and never count as taken", async () => {
+    const path = process.env.PATH;
+    const bin = mkdtempSync(join(tmpdir(), "domain-sniper-test-"));
+    writeFileSync(join(bin, "whois"), "#!/bin/sh\necho 'Operation timed out' >&2\nexit 1\n");
+    chmodSync(join(bin, "whois"), 0o755);
+    process.env.PATH = `${bin}:${path}`;
+    process.env.WEBHOOK_URL = "https://example.org/hook";
+    const messages: string[] = [];
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (url !== "https://example.org/hook") throw new Error("offline");
+      messages.push(JSON.parse(String(init?.body)).details.message);
+      return new Response("ok");
+    }) as unknown as typeof fetch;
+    try {
+      snipeDomain("unknown.broken");
+      const shown: string[] = [];
+      const engine = new SnipeEngine({ registrarConfig: config, onStatusChange: (_d, _s, _p, message) => shown.push(message) });
+      for (let i = 0; i < 4; i++) await (engine as any).checkDomain(getSnipe("unknown.broken"));
+      expect(shown).toHaveLength(4);
+      expect(shown[0]).toContain("could not be checked: Operation timed out");
+      expect(getSnipe("unknown.broken")).toMatchObject({ status: "watching", last_status: expect.stringContaining("error:") });
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toContain("3 times in a row");
+
+      const catcher = createDropCatcher({ domain: "unknown.broken", registrarConfig: config });
+      (catcher as any)._running = true;
+      for (let i = 0; i < 4; i++) await (catcher as any).poll();
+      expect(catcher.running).toBe(true);
+      expect(messages).toHaveLength(2);
+    } finally {
+      process.env.PATH = path;
+      delete process.env.WEBHOOK_URL;
+    }
+  });
+
   test("drop catch stops at an unlimited premium domain", async () => {
     api.restore();
     api = installFakeInwx({ regPrice: 1000, regPriceWithVat: 1190, premium: true });

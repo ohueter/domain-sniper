@@ -39,6 +39,9 @@ export interface NotifyOptions {
   onError?: (message: string) => void;
 }
 
+/** A single failed lookup is common, so notify only when several in a row failed. */
+export const LOOKUP_FAILURES_BEFORE_NOTIFY = 3;
+
 interface NotificationChannel {
   name: string;
   /** Throws if the notification was not delivered. */

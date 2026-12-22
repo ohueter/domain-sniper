@@ -7,7 +7,7 @@ import {
   addSnipe, getSnipe, getActiveSnipes, updateSnipeStatus, updateSnipeCheck,
   markSnipeRegistered, type SnipeStatus, type SnipePhase,
 } from "../db.js";
-import { notify } from "./notify.js";
+import { LOOKUP_FAILURES_BEFORE_NOTIFY, notify } from "./notify.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -42,6 +42,7 @@ export class SnipeEngine {
   private config: SnipeConfig;
   private timer: ReturnType<typeof setInterval> | null = null;
   private _running = false;
+  private lookupFailures = new Map<string, number>(); // in a row, by domain
 
   constructor(config: SnipeConfig) {
     this.config = config;
@@ -102,6 +103,19 @@ export class SnipeEngine {
 
       // Full WHOIS check
       const whois = await whoisLookup(domain);
+
+      if (whois.error) {
+        // Unknown is not "taken": the domain could be free without us noticing
+        const failures = (this.lookupFailures.get(domain) ?? 0) + 1;
+        this.lookupFailures.set(domain, failures);
+        updateSnipeCheck(domain, `error: ${whois.error}`);
+        this.emit(domain, snipe.status, snipe.phase, `⚠ ${domain} could not be checked: ${whois.error}`);
+        if (failures === LOOKUP_FAILURES_BEFORE_NOTIFY) {
+          await this.notify(domain, "unknown", `${domain} could not be checked ${failures} times in a row, so it cannot be bought if it becomes available. Still trying. Reason: ${whois.error}`);
+        }
+        return;
+      }
+      this.lookupFailures.delete(domain);
 
       if (whois.available) {
         // DOMAIN IS AVAILABLE — attempt registration!

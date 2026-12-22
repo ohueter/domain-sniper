@@ -203,6 +203,7 @@ You are notified when
 - a sniped domain expires, is about to drop, is bought, or could not be bought
 - a drop catch succeeds or gives up
 - a watched domain (`w`) becomes available or expires
+- a sniped domain could not be checked three times in a row
 - a scan in the TUI finds available or expired domains (one message per scan)
 
 macOS also shows desktop notifications, except for scans. Send a test message to every service with:
