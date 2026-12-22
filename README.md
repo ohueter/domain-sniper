@@ -271,6 +271,19 @@ Test the connection, including a sandbox registration:
 INWX_SANDBOX_TEST=1 bun test tests/inwx.sandbox.test.ts
 ```
 
+## How often snipes are checked
+
+| Domain | Interval |
+|---|---|
+| in use | 1 hour |
+| expired | 5 minutes |
+| about to be deleted ("pending delete") | 30 seconds |
+| `.de` and `.md` | 1 minute |
+
+The `.de` and `.md` registries do not announce when a domain drops, so these are checked every minute from the start. While the domain is in use, this is only a DNS request to the registry. Whois is asked every minute once the domain is missing there or has expired. If the registry replies that this is too often, the normal intervals apply for an hour.
+
+A deleted `.de` domain is held back for about 30 days before anyone can register it.
+
 ## Run it on a server with Docker
 
 The container runs the snipe engine around the clock and starts again after a crash or reboot. You need the repository and your `.env` in one folder on the server:

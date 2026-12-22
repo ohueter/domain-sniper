@@ -29,6 +29,7 @@ core/
     ├── dns-details.ts         A/AAAA/MX/TXT/CNAME lookups
     ├── http-probe.ts          HTTP status, redirects, parked detection
     ├── ssl-check.ts           TLS certificate inspection
+    ├── registry-dns.ts        Asks a registry's DNS server whether a domain exists
     ├── rdap.ts                Modern WHOIS (structured JSON)
     ├── wayback.ts             Wayback Machine history
     ├── domain-age.ts          Age calculation + expiry countdown

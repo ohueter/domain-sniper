@@ -1,15 +1,12 @@
-import { execFile } from "child_process";
-import { promisify } from "util";
-import { whoisLookup } from "../whois.js";
+import { WHOIS_REFUSED, whoisLookup } from "../whois.js";
 import { registerDomain, registrarLabel, loadConfigFromEnv, type RegistrarConfig } from "../registrar.js";
 import { assertValidDomain } from "../validate.js";
 import {
   addSnipe, getSnipe, getActiveSnipes, updateSnipeStatus, updateSnipeCheck,
   markSnipeRegistered, type SnipeStatus, type SnipePhase,
 } from "../db.js";
+import { isInRegistryDns } from "./registry-dns.js";
 import { LOOKUP_FAILURES_BEFORE_NOTIFY, notify } from "./notify.js";
-
-const execFileAsync = promisify(execFile);
 
 export interface SnipeConfig {
   registrarConfig: RegistrarConfig | null;
@@ -39,6 +36,20 @@ const PHASE_INTERVALS: Record<SnipePhase, number> = {
   aggressive: 30000,    // 30 seconds — domain in pending delete, sniping
 };
 
+const TICK_MS = 30_000;
+
+/**
+ * These registries have no RDAP and do not announce when a domain drops, so it is checked every
+ * minute. While it is in use, a DNS request to the registry is enough. Whois follows when it is
+ * missing there or has expired.
+ */
+const MINUTE_TLDS = new Set(["de", "md"]);
+const MINUTE_MS = 60_000;
+/** Back to the normal intervals for this long when the whois server says that we ask too often. */
+const PAUSE_AFTER_REFUSAL_MS = 3600_000;
+
+const getTld = (domain: string) => domain.split(".").pop()!.toLowerCase();
+
 /** "Taken" this often in a row means that a domain will not drop after all. One such answer can be a mistake. */
 const TAKEN_BEFORE_SLOWDOWN = 3;
 
@@ -51,6 +62,7 @@ export class SnipeEngine {
   private order: Promise<void> | null = null; // the one in progress
   private lookupFailures = new Map<string, number>(); // in a row, by domain
   private takenAnswers = new Map<string, number>(); // in a row, by domain that was about to drop
+  private refusedUntil = new Map<string, number>(); // by TLD
   private refusedOrders = new Set<string>(); // domains whose refused order was reported
 
   constructor(config: SnipeConfig) {
@@ -67,7 +79,7 @@ export class SnipeEngine {
     this.emit("engine", "watching", "hourly", "Snipe engine started");
 
     // Main loop — check every 30s, but only act on domains whose interval has elapsed
-    this.timer = setInterval(() => { void this.tick(); }, 30000);
+    this.timer = setInterval(() => { void this.tick(); }, TICK_MS);
 
     // Run immediately
     await this.tick();
@@ -105,12 +117,7 @@ export class SnipeEngine {
   private async checkDueDomains(): Promise<void> {
     for (const snipe of getActiveSnipes()) {
       if (!this._running) return;
-      // Check if enough time has elapsed since last check
-      const interval = PHASE_INTERVALS[snipe.phase as SnipePhase] || PHASE_INTERVALS.hourly;
-      if (snipe.last_checked) {
-        const elapsed = Date.now() - new Date(snipe.last_checked + "Z").getTime();
-        if (elapsed < interval) continue;
-      }
+      if (!(await this.isDue(snipe))) continue;
 
       await this.checkDomain(snipe);
 
@@ -119,18 +126,29 @@ export class SnipeEngine {
     }
   }
 
+  private async isDue(snipe: any): Promise<boolean> {
+    if (!snipe.last_checked) return true;
+    // Checks end a little after the round began. Without the tolerance, every second round is skipped.
+    const elapsed = Date.now() - new Date(snipe.last_checked + "Z").getTime() + TICK_MS / 2;
+    const phase: SnipePhase = snipe.phase in PHASE_INTERVALS ? snipe.phase : "hourly";
+    if (elapsed >= PHASE_INTERVALS[phase]) return true;
+
+    const tld = getTld(snipe.domain);
+    if (!MINUTE_TLDS.has(tld) || elapsed < MINUTE_MS || (this.refusedUntil.get(tld) ?? 0) > Date.now()) return false;
+    if (phase !== "hourly") return true;
+    // Without an answer from DNS, whois has to tell
+    return !(await isInRegistryDns(snipe.domain).catch(() => false));
+  }
+
   private async checkDomain(snipe: any): Promise<void> {
     const domain = snipe.domain;
 
     try {
-      // Quick DNS check first (fastest)
-      const _hasNs = await this.hasNameservers(domain);
-
-      // Full WHOIS check
       const whois = await whoisLookup(domain);
 
       if (whois.error) {
         // Unknown is not "taken": the domain could be free without us noticing
+        if (whois.error.includes(WHOIS_REFUSED)) this.refusedUntil.set(getTld(domain), Date.now() + PAUSE_AFTER_REFUSAL_MS);
         const failures = (this.lookupFailures.get(domain) ?? 0) + 1;
         this.lookupFailures.set(domain, failures);
         updateSnipeCheck(domain, `error: ${whois.error}`);
@@ -257,16 +275,6 @@ export class SnipeEngine {
       const msg = err instanceof Error ? err.message : "Registration error";
       updateSnipeCheck(domain, `reg-error: ${msg}`);
       this.emit(domain, "dropping", "aggressive", `Registration error: ${msg} — retrying...`);
-    }
-  }
-
-  private async hasNameservers(domain: string): Promise<boolean> {
-    try {
-      assertValidDomain(domain);
-      const { stdout } = await execFileAsync("dig", ["+short", domain, "NS"], { timeout: 5000 });
-      return !!stdout.trim();
-    } catch {
-      return false;
     }
   }
 

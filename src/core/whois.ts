@@ -89,6 +89,7 @@ export function parseWhoisResponse(domain: string, raw: string): WhoisResult {
         lower.startsWith("registrar registration expiration date:") ||
         lower.startsWith("expiration date:") ||
         lower.startsWith("expires:") ||
+        lower.startsWith("expires on:") || // .md
         lower.startsWith("expiry date:") ||
         lower.startsWith("paid-till:") ||
         lower.startsWith("expire:"))
@@ -105,7 +106,8 @@ export function parseWhoisResponse(domain: string, raw: string): WhoisResult {
     if (
       lower.startsWith("creation date:") ||
       lower.startsWith("created date:") ||
-      lower.startsWith("registration date:")
+      lower.startsWith("registration date:") ||
+      lower.startsWith("registered on:") // .md
     ) {
       result.createdDate = line.split(":").slice(1).join(":").trim();
     } else if (!result.createdDate && lower.startsWith("created:")) {
@@ -123,6 +125,7 @@ export function parseWhoisResponse(domain: string, raw: string): WhoisResult {
     // Status
     if (
       lower.startsWith("domain status:") ||
+      lower.startsWith("domain state:") || // .md
       lower.startsWith("status:")
     ) {
       const status = line.split(":").slice(1).join(":").trim();
@@ -130,7 +133,7 @@ export function parseWhoisResponse(domain: string, raw: string): WhoisResult {
     }
 
     // Name servers
-    if (lower.startsWith("name server:") || lower.startsWith("nserver:")) {
+    if (lower.startsWith("name server:") || lower.startsWith("nameserver:") || lower.startsWith("nserver:")) {
       const ns = line.split(":").slice(1).join(":").trim();
       if (ns) result.nameServers.push(ns);
     }
@@ -165,6 +168,7 @@ function isConclusive(r: WhoisResult): boolean {
   return r.available || !!r.registrar || !!r.expiryDate || !!r.createdDate || r.status.length > 0 || r.nameServers.length > 0;
 }
 
+export const WHOIS_REFUSED = "WHOIS server refused the request";
 const REFUSED = /not permitted|limit (was |is |has been )?exceeded|quota|too many (requests|queries)|try again later|access denied/i;
 
 /**
@@ -180,7 +184,7 @@ export async function whoisLookup(domain: string, rdap?: RdapResult): Promise<Wh
 
   const whois = await runWhois(domain);
   if (!whois.error && !isConclusive(whois) && REFUSED.test(registryAnswer(whois.rawText))) {
-    whois.error = "WHOIS server refused the request";
+    whois.error = WHOIS_REFUSED;
   }
   // Without an error but in an unknown format: most likely the domain is taken
   return whois.error ? { ...whois, error: `${whois.error}; RDAP: ${answer.error}` } : whois;
