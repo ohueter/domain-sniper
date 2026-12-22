@@ -1,10 +1,39 @@
-import { test, expect, describe, afterEach } from "bun:test";
-import { getPriceBlock, registerDomain } from "../src/core/registrar.js";
-import { snipeDomain } from "../src/core/features/snipe.js";
+import { test, expect, describe, beforeAll, beforeEach, afterAll, afterEach } from "bun:test";
+import { chmodSync, mkdtempSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+import { closeInwxSessions } from "../src/core/inwx.js";
+import { getPriceBlock, registerDomain, type RegistrarConfig } from "../src/core/registrar.js";
+import { closeDb, getSnipe, setDbPath } from "../src/core/db.js";
+import { SnipeEngine, snipeDomain } from "../src/core/features/snipe.js";
+import { createDropCatcher } from "../src/core/features/drop-catch.js";
 import { parseMaxPrice } from "../src/core/validate.js";
+import { installFakeInwx, type FakeInwx } from "./helpers/fake-inwx.js";
 
-const originalFetch = globalThis.fetch;
-afterEach(() => { globalThis.fetch = originalFetch; });
+const config: RegistrarConfig = { provider: "inwx", username: "tester", apiKey: "secret", sandbox: true };
+const savedEnv = { ...process.env };
+let api: FakeInwx;
+
+beforeAll(() => {
+  setDbPath(":memory:");
+  // Every domain is available: whois finds nothing, dig returns no records
+  const bin = mkdtempSync(join(tmpdir(), "domain-sniper-test-"));
+  for (const [name, body] of [["whois", 'echo "No match for domain"'], ["dig", "exit 0"], ["osascript", "exit 0"]] as const) {
+    writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+    chmodSync(join(bin, name), 0o755);
+  }
+  Object.assign(process.env, {
+    PATH: `${bin}:${process.env.PATH}`,
+    REGISTRAR_PROVIDER: "inwx", INWX_USERNAME: "tester", INWX_PASSWORD: "secret", INWX_ENV: "sandbox",
+  });
+});
+afterAll(() => {
+  for (const key of ["REGISTRAR_PROVIDER", "INWX_USERNAME", "INWX_PASSWORD", "INWX_ENV"]) delete process.env[key];
+  Object.assign(process.env, savedEnv);
+  closeDb();
+});
+beforeEach(() => { api = installFakeInwx(); });
+afterEach(async () => { await closeInwxSessions(); api.restore(); });
 
 describe("maximum price", () => {
   test("getPriceBlock", () => {
@@ -12,12 +41,38 @@ describe("maximum price", () => {
     expect(getPriceBlock({ price: 10.01, currency: "EUR" }, 10)).toContain("above the maximum of 10.00 EUR");
     expect(getPriceBlock({}, 10)).toContain("no price");
     expect(getPriceBlock({ price: 1 }, NaN)).toContain("Invalid");
+    expect(getPriceBlock({ price: 5000, premium: true })).toContain("Premium");
+    expect(getPriceBlock({ price: 5000, premium: true }, 6000)).toBeNull();
     expect(getPriceBlock({ price: 10 })).toBeNull();
   });
 
   test("parseMaxPrice never turns bad input into no limit", () => {
     expect(parseMaxPrice("19.99")).toBe(19.99);
     for (const bad of ["", "abc", "0", "-5", "20,50", "Infinity"]) expect(() => parseMaxPrice(bad)).toThrow("Invalid maximum price");
+  });
+
+  test("registerDomain buys at or below the limit only", async () => {
+    const tooExpensive = await registerDomain("a.com", config, { maxPrice: 11 });
+    expect(tooExpensive).toMatchObject({ success: false, priceBlocked: true });
+    expect(api.count("domain.create")).toBe(0);
+    expect((await registerDomain("a.com", config, { maxPrice: 11.9 })).success).toBe(true);
+  });
+
+  test("premium domains need a limit and are bought at the net price INWX quoted", async () => {
+    api.restore();
+    api = installFakeInwx({ regPrice: 1000, regPriceWithVat: 1190, premium: true });
+    expect((await registerDomain("a.com", config)).priceBlocked).toBe(true);
+    expect(api.count("domain.create")).toBe(0);
+    expect((await registerDomain("a.com", config, { maxPrice: 1200 })).success).toBe(true);
+    expect(api.calls.at(-1)?.params.agreedPrice).toBe(1000);
+  });
+
+  test("a failed price lookup prevents the purchase but may be retried", async () => {
+    api.on["domain.getalldomainprices"] = () => ({ code: 2400, msg: "Command failed" });
+    const result = await registerDomain("a.com", config, { maxPrice: 50 });
+    expect(result.success).toBe(false);
+    expect(result.priceBlocked).toBeUndefined();
+    expect(api.count("domain.create")).toBe(0);
   });
 
   test("registrars without prices refuse a limit instead of ignoring it", async () => {
@@ -28,8 +83,39 @@ describe("maximum price", () => {
 });
 
 describe("snipe engine", () => {
+  const run = async (domain: string, maxPrice?: number) => {
+    snipeDomain(domain, { maxPrice });
+    const failures: string[] = [];
+    const engine = new SnipeEngine({ registrarConfig: config, onFailed: (_d, error) => failures.push(error) });
+    await (engine as any).checkDomain(getSnipe(domain));
+    return { snipe: getSnipe(domain), failures };
+  };
+
+  test("does not buy above --max-price and stops trying", async () => {
+    const { snipe, failures } = await run("expensive.com", 5);
+    expect(api.count("domain.create")).toBe(0);
+    expect(snipe.status).toBe("failed");
+    expect(failures[0]).toContain("above the maximum");
+  });
+
+  test("buys within --max-price", async () => {
+    const { snipe } = await run("cheap.com", 20);
+    expect(api.count("domain.create")).toBe(1);
+    expect(snipe.status).toBe("registered");
+  });
+
   test("rejects a useless limit", () => {
     expect(() => snipeDomain("a.com", { maxPrice: 0 })).toThrow("positive");
     expect(() => snipeDomain("a.com", { maxPrice: NaN })).toThrow("positive");
+  });
+
+  test("drop catch stops at an unlimited premium domain", async () => {
+    api.restore();
+    api = installFakeInwx({ regPrice: 1000, regPriceWithVat: 1190, premium: true });
+    const catcher = createDropCatcher({ domain: "premium.com", registrarConfig: config });
+    (catcher as any)._running = true;
+    await (catcher as any).poll();
+    expect(catcher.running).toBe(false);
+    expect(api.count("domain.create")).toBe(0);
   });
 });

@@ -1,7 +1,7 @@
 import { execFile } from "child_process";
 import { promisify } from "util";
 import { whoisLookup } from "../whois.js";
-import { registerDomain, loadConfigFromEnv, type RegistrarConfig } from "../registrar.js";
+import { registerDomain, registrarLabel, loadConfigFromEnv, type RegistrarConfig } from "../registrar.js";
 import { assertValidDomain } from "../validate.js";
 import {
   addSnipe, getSnipe, getActiveSnipes, updateSnipeStatus, updateSnipeCheck,
@@ -173,7 +173,7 @@ export class SnipeEngine {
 
       if (result.success) {
         markSnipeRegistered(domain);
-        this.emit(domain, "registered", "aggressive", `SUCCESS — ${domain} registered!`);
+        this.emit(domain, "registered", "aggressive", `SUCCESS — ${domain} registered via ${registrarLabel(config)}!`);
         this.config.onRegistered?.(domain);
         await this.notify(domain, "registered", `${domain} has been REGISTERED successfully!`);
       } else if (result.priceBlocked) {

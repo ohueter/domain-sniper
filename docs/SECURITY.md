@@ -3,7 +3,7 @@
 ## For Users
 
 ### API Keys
-- Registrar API keys (GoDaddy/Namecheap/Cloudflare) are stored in your local `.env` file
+- Registrar API keys (GoDaddy/Namecheap/Cloudflare/INWX) are stored in your local `.env` file
 - They are NEVER sent to the marketplace server or any third party
 - The marketplace uses separate Better Auth credentials
 

@@ -113,6 +113,10 @@ export class DropCatcher {
             this.emit("success", `Successfully registered ${this.config.domain}!`);
             this.config.onSuccess?.(this.config.domain);
             this.stop();
+          } else if (result.priceBlocked) {
+            this.emit("failed", `Not registered: ${result.error}`);
+            this.stop();
+            this.config.onFailed?.(this.config.domain, result.error || "Price limit");
           } else {
             this.emit("failed", `Registration failed: ${result.error || "Unknown error"}`);
             // Don't stop — keep trying in case of transient failure

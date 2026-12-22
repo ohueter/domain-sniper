@@ -1,9 +1,14 @@
 /**
  * Domain registrar integrations
- * Supports GoDaddy, Namecheap, and Cloudflare APIs
+ * Supports GoDaddy, Namecheap, Cloudflare, and INWX APIs
  */
 
-export type RegistrarProvider = "godaddy" | "namecheap" | "cloudflare";
+import {
+  closeInwxSessions, inwxCheckAvailability, inwxRegister,
+  type InwxRenewalMode,
+} from "./inwx.js";
+
+export type RegistrarProvider = "godaddy" | "namecheap" | "cloudflare" | "inwx";
 
 interface GodaddyAvailabilityResponse {
   available: boolean;
@@ -24,11 +29,14 @@ interface CloudflareResponse<T> {
 
 export interface RegistrarConfig {
   provider: RegistrarProvider;
-  apiKey: string;
-  apiSecret?: string;
+  apiKey: string; // For INWX: the account password
+  apiSecret?: string; // For INWX: the two-factor shared secret
   accountId?: string; // For Cloudflare
-  username?: string; // For Namecheap
+  username?: string; // For Namecheap and INWX
   clientIp?: string; // For Namecheap
+  sandbox?: boolean; // For INWX: the test system is used unless this is false
+  registrantId?: number; // For INWX: contact ID of the domain owner
+  renewalMode?: InwxRenewalMode; // For INWX
 }
 
 export interface RegistrationResult {
@@ -46,7 +54,9 @@ export interface AvailabilityCheckResult {
   domain: string;
   available: boolean;
   price?: number;
+  netPrice?: number; // Without VAT, if the registrar reports both
   currency?: string;
+  premium?: boolean;
   provider: RegistrarProvider;
   error?: string;
 }
@@ -359,6 +369,8 @@ export async function checkAvailabilityViaRegistrar(
       return namecheapCheckAvailability(domain, config);
     case "cloudflare":
       return cloudflareCheckAvailability(domain, config);
+    case "inwx":
+      return inwxCheckAvailability(domain, config);
     default:
       return {
         domain,
@@ -374,10 +386,14 @@ export async function checkAvailabilityViaRegistrar(
  * Returns the reason, or null if it may go ahead.
  */
 export function getPriceBlock(
-  check: Pick<AvailabilityCheckResult, "price" | "currency">,
+  check: Pick<AvailabilityCheckResult, "price" | "currency" | "premium">,
   maxPrice?: number
 ): string | null {
-  if (maxPrice === undefined) return null;
+  if (maxPrice === undefined) {
+    return check.premium
+      ? `Premium domain${check.price !== undefined ? ` for ${formatPrice(check.price, check.currency)}` : ""} — only bought with a maximum price`
+      : null;
+  }
   if (!(maxPrice > 0)) return "Invalid maximum price";
   if (check.price === undefined) return "The registrar reports no price, so the maximum price cannot be checked";
   if (check.price > maxPrice) {
@@ -395,8 +411,11 @@ export async function registerDomain(
   config: RegistrarConfig,
   options: { maxPrice?: number } = {}
 ): Promise<RegistrationResult> {
-  if (options.maxPrice !== undefined) {
-    const check = await checkAvailabilityViaRegistrar(domain, config);
+  let check: AvailabilityCheckResult | null = null;
+
+  // INWX is always checked, because premium domains can cost thousands
+  if (options.maxPrice !== undefined || config.provider === "inwx") {
+    check = await checkAvailabilityViaRegistrar(domain, config);
     const refused = { success: false, domain, provider: config.provider, message: "Registration failed" };
     if (check.error) return { ...refused, error: check.error };
     const block = getPriceBlock(check, options.maxPrice);
@@ -410,6 +429,10 @@ export async function registerDomain(
       return namecheapRegister(domain, config);
     case "cloudflare":
       return cloudflareRegister(domain, config);
+    case "inwx":
+      return inwxRegister(domain, config, {
+        agreedPrice: check?.premium ? check.netPrice : undefined,
+      });
     default:
       return {
         success: false,
@@ -421,8 +444,39 @@ export async function registerDomain(
   }
 }
 
+/** Close registrar sessions that stay open between requests. */
+export async function closeRegistrarSessions(): Promise<void> {
+  await closeInwxSessions();
+}
+
+/** Name of the registrar for display, making clear when only the test system is used. */
+export function registrarLabel(config: RegistrarConfig): string {
+  if (config.provider !== "inwx") return config.provider;
+  return config.sandbox === false ? "inwx" : "inwx SANDBOX";
+}
+
 export function formatPrice(price: number, currency: string = "USD"): string {
   return currency === "USD" ? `$${price.toFixed(2)}` : `${price.toFixed(2)} ${currency}`;
+}
+
+function loadInwxConfig(): RegistrarConfig | null {
+  const username = process.env.INWX_USERNAME || "";
+  const apiKey = process.env.INWX_PASSWORD || "";
+  if (!username || !apiKey) return null;
+
+  const renewalMode = (process.env.INWX_RENEWAL_MODE || "").trim().toUpperCase();
+  return {
+    provider: "inwx",
+    username,
+    apiKey,
+    apiSecret: process.env.INWX_OTP_SECRET || "",
+    // Anything but an explicit "production" stays on the test system
+    sandbox: (process.env.INWX_ENV || "").trim().toLowerCase() !== "production",
+    // An invalid ID becomes NaN and is rejected when registering
+    registrantId: process.env.INWX_REGISTRANT_ID ? Number(process.env.INWX_REGISTRANT_ID) : undefined,
+    // An unknown mode is kept and rejected when registering, so a typo never turns on paid renewals
+    renewalMode: renewalMode ? (renewalMode as InwxRenewalMode) : undefined,
+  };
 }
 
 /**
@@ -430,6 +484,8 @@ export function formatPrice(price: number, currency: string = "USD"): string {
  */
 export function loadConfigFromEnv(): RegistrarConfig | null {
   const provider = (process.env.REGISTRAR_PROVIDER || "").toLowerCase() as RegistrarProvider;
+
+  if (provider === "inwx") return loadInwxConfig();
 
   if (!provider || !["godaddy", "namecheap", "cloudflare"].includes(provider)) {
     return null;

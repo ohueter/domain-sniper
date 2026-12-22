@@ -186,6 +186,7 @@ cp .env.example .env
 
 Key settings:
 - `REGISTRAR_PROVIDER` / `REGISTRAR_API_KEY` -- For domain registration (GoDaddy/Namecheap/Cloudflare)
+- `REGISTRAR_PROVIDER=inwx` / `INWX_USERNAME` / `INWX_PASSWORD` -- For domain registration via INWX, see below
 - `MARKET_URL` -- Marketplace server URL
 - `S3_BUCKET` / `S3_ACCESS_KEY_ID` -- Cloud export storage
 
@@ -198,6 +199,45 @@ domsniper config --set notifications.webhookUrl=https://hooks.slack.com/...
 ### Price limits
 
 `--max-price` is in the currency of your registrar account. If the price is higher, or the registrar reports none (Namecheap, Cloudflare), nothing is bought.
+
+### INWX
+
+INWX runs in its **sandbox** unless you set `INWX_ENV=production`. The sandbox is a separate, free test system with its own accounts ([ote.inwx.de](https://ote.inwx.de)); registrations there are not real.
+
+```bash
+REGISTRAR_PROVIDER=inwx
+INWX_USERNAME=your-sandbox-username
+INWX_PASSWORD=your-sandbox-password
+```
+
+- The domain owner is the default registrant of your account, or the contact set in `INWX_REGISTRANT_ID`. The other contacts are your account's defaults, or the owner if there are none.
+- Domains are renewed (and charged) automatically. Set `INWX_RENEWAL_MODE=AUTOEXPIRE` to let them expire instead.
+- Prices include VAT. Premium domains are only bought with a price limit.
+- Accounts with two-factor authentication need `INWX_OTP_SECRET` (see below).
+
+#### Two-factor authentication
+
+`INWX_OTP_SECRET` is the secret your authenticator app creates its codes from, not one of the 6-digit codes. INWX calls it the "shared secret" and shows it only while you turn on two-factor authentication ("Mobile TAN"):
+
+1. Log in to INWX ([ote.inwx.de](https://ote.inwx.de) for the sandbox) and turn on Mobile TAN in your account settings. If it is already on and you did not save the secret, turn it off and on again; this creates a new secret.
+2. Copy the code next to the QR code into `.env` as `INWX_OTP_SECRET`.
+3. Scan the QR code with your authenticator app and finish the setup. Replace any old entry for this account, because its codes no longer work.
+
+To check the secret, compare this code with the one in your authenticator app:
+
+```bash
+bun -e 'import { generateTotp } from "./src/core/inwx.ts"; console.log(generateTotp(process.env.INWX_OTP_SECRET))'
+```
+
+INWX accepts each code only once, so a second login within 30 seconds waits for the next code. Sandbox and production accounts have different secrets. Anyone who can read `.env` has both your password and your second factor, so keep the file private.
+
+#### Testing
+
+Test the connection, including a sandbox registration:
+
+```bash
+INWX_SANDBOX_TEST=1 bun test tests/inwx.sandbox.test.ts
+```
 
 ## Architecture
 

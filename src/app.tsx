@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
 import { whoisLookup, verifyAvailability, parseDomainList, type WhoisResult } from "./core/whois.js";
 import {
-  checkAvailabilityViaRegistrar, registerDomain, loadConfigFromEnv,
+  checkAvailabilityViaRegistrar, registerDomain, loadConfigFromEnv, registrarLabel, formatPrice,
   type RegistrarConfig, type RegistrationResult,
 } from "./core/registrar.js";
 import { readFileSync, existsSync } from "fs";
@@ -852,7 +852,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
         if ((selected.status === "available" || selected.status === "expired") && registrarConfig?.apiKey) {
           void handleRegister(domains.indexOf(selected));
         } else if (!registrarConfig?.apiKey) {
-          log("No registrar configured. Set REGISTRAR_PROVIDER and REGISTRAR_API_KEY in .env", theme.warning);
+          log("No registrar configured. Set REGISTRAR_PROVIDER and its credentials in .env", theme.warning);
         } else {
           log(`Cannot register ${selected.domain} (status: ${selected.status})`, theme.warning);
         }
@@ -1261,7 +1261,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
               </box>
             )}
             {registrarConfig?.apiKey ? (
-              <text content={`● ${registrarConfig.provider}`} fg={theme.secondary} />
+              <text content={`● ${registrarLabel(registrarConfig)}`} fg={theme.secondary} />
             ) : (
               <text content="○ whois" fg={theme.textDisabled} />
             )}
@@ -1969,7 +1969,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
                       <box flexDirection="column" paddingLeft={1}>
                         <box flexDirection="row" gap={1}><text content="┃" fg={theme.accent} /><text content="REGISTRAR" fg={theme.accent} /></box>
                         <box flexDirection="row" gap={1}><text content="┃" fg={theme.borderSubtle} /><text content={pad("Available", 12)} fg={theme.textMuted} /><text content={selected.registrarCheck.available ? "Yes" : "No"} fg={selected.registrarCheck.available ? theme.primary : theme.error} /></box>
-                        {selected.registrarCheck.price && (<box flexDirection="row" gap={1}><text content="┃" fg={theme.borderSubtle} /><text content={pad("Price", 12)} fg={theme.textMuted} /><text content={`$${selected.registrarCheck.price}`} fg={theme.warning} /></box>)}
+                        {selected.registrarCheck.price && (<box flexDirection="row" gap={1}><text content="┃" fg={theme.borderSubtle} /><text content={pad("Price", 12)} fg={theme.textMuted} /><text content={formatPrice(selected.registrarCheck.price, selected.registrarCheck.currency)} fg={theme.warning} /></box>)}
                         <text content="" />
                       </box>
                     )}
@@ -2476,7 +2476,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
                     {/* Mode indicators */}
                     <box flexDirection="row" justifyContent="center" gap={2}>
                       <text content={reconMode ? "● recon" : "○ recon"} fg={reconMode ? theme.warning : theme.textDisabled} />
-                      <text content={registrarConfig?.apiKey ? `● ${registrarConfig.provider}` : "○ registrar"} fg={registrarConfig?.apiKey ? theme.secondary : theme.textDisabled} />
+                      <text content={registrarConfig?.apiKey ? `● ${registrarLabel(registrarConfig)}` : "○ registrar"} fg={registrarConfig?.apiKey ? theme.secondary : theme.textDisabled} />
                       <text content={isLoggedIn() ? `● ${getAuthInfo()?.name}` : "○ market"} fg={isLoggedIn() ? theme.primary : theme.textDisabled} />
                     </box>
                   </box>

@@ -560,12 +560,13 @@ program
   .option("--max-hours <hours>", "Maximum hours to monitor", "24")
   .action(async (domain: string, opts: { interval: string; maxHours: string }) => {
     const { createDropCatcher, formatDropCatchStatus } = await import("./core/features/drop-catch.js");
-    const { loadConfigFromEnv } = await import("./core/registrar.js");
+    const { loadConfigFromEnv, registrarLabel } = await import("./core/registrar.js");
     const config = loadConfigFromEnv();
-    if (!config?.apiKey) { console.error("Registrar credentials required. Set REGISTRAR_PROVIDER and REGISTRAR_API_KEY."); process.exit(1); }
+    if (!config?.apiKey) { console.error("Registrar credentials required. Set REGISTRAR_PROVIDER and its credentials (see .env.example)."); process.exit(1); }
     const intervalMs = parseInt(opts.interval, 10) * 1000;
     const maxAttempts = Math.ceil((parseInt(opts.maxHours, 10) * 3600000) / intervalMs);
     console.log(`\nDrop Catch: ${domain}`);
+    console.log(`  Registrar: ${registrarLabel(config)}`);
     console.log(`  Polling every ${opts.interval}s for up to ${opts.maxHours}h (${maxAttempts} attempts)\n`);
     const catcher = createDropCatcher({
       domain, registrarConfig: config, pollIntervalMs: intervalMs, maxAttempts,
@@ -1434,6 +1435,8 @@ snipeCmd
   .description("Start the snipe engine (runs in foreground)")
   .action(async () => {
     const { createSnipeEngine, getSnipeTargets } = await import("./core/features/snipe.js");
+    const { loadConfigFromEnv, registrarLabel } = await import("./core/registrar.js");
+    const registrar = loadConfigFromEnv();
     const targets = getSnipeTargets();
 
     if (targets.length === 0) {
@@ -1441,7 +1444,8 @@ snipeCmd
       process.exit(1);
     }
 
-    console.log(`\n◆ Snipe Engine Starting — ${targets.length} target(s)\n`);
+    console.log(`\n◆ Snipe Engine Starting — ${targets.length} target(s)`);
+    console.log(`  Registrar: ${registrar ? registrarLabel(registrar) : "none configured — domains will not be registered"}\n`);
     for (const t of targets) {
       console.log(`  ${t.domain.padEnd(30)} ${t.status.padEnd(12)} ${t.phase}`);
     }
@@ -1615,7 +1619,7 @@ async function runHeadless(domains: string[], options: CliOptions) {
   await checkDependencies();
 
   const { whoisLookup, verifyAvailability, parseDomainList } = await import("./core/whois.js");
-  const { loadConfigFromEnv, checkAvailabilityViaRegistrar, registerDomain } = await import("./core/registrar.js");
+  const { loadConfigFromEnv, checkAvailabilityViaRegistrar, registerDomain, registrarLabel, formatPrice, closeRegistrarSessions } = await import("./core/registrar.js");
   const { readFileSync, existsSync } = await import("fs");
 
   let domainList = [...domains];
@@ -1933,12 +1937,12 @@ async function runHeadless(domains: string[], options: CliOptions) {
       if (config?.apiKey) {
         const regCheck = await checkAvailabilityViaRegistrar(domain, config);
         if (regCheck.available) {
-          console.log(`    ✓ Registrar (${config.provider}): Available${regCheck.price ? ` - $${regCheck.price}` : ""}`);
+          console.log(`    ✓ Registrar (${registrarLabel(config)}): Available${regCheck.price ? ` - ${formatPrice(regCheck.price, regCheck.currency)}` : ""}`);
         }
 
         // Auto-register
         if (options.autoRegister && (whois.available || whois.expired) && verification.available) {
-          console.log(`    ◎ Registering via ${config.provider}...`);
+          console.log(`    ◎ Registering via ${registrarLabel(config)}...`);
           const result = await registerDomain(domain, config);
           if (result.success) {
             console.log(`    ★ ${result.message}`);
@@ -1975,6 +1979,8 @@ async function runHeadless(domains: string[], options: CliOptions) {
   } else {
     console.log("Done!\n");
   }
+
+  await closeRegistrarSessions();
 
   // Clean up database connection
   try {
