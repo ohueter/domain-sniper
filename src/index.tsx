@@ -70,6 +70,9 @@ program
       await runHeadless(domains, options);
     } else {
       // TUI mode
+      // OpenTUI tests how wide the terminal draws characters, and moves the cursor to the top for it.
+      // Apple's Terminal cannot undo that, so after quitting, the prompt would overwrite old output.
+      process.env.OPENTUI_FORCE_EXPLICIT_WIDTH ??= "false";
       const renderer = await createCliRenderer({
         exitOnCtrlC: true,
         screenMode: "alternate-screen",
