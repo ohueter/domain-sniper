@@ -147,7 +147,9 @@ function computeDelta(_older: HistoryEntry, _newer: HistoryEntry, _domain: strin
     // Blacklist change
     const oldBl = olderData.blacklist?.listed || false;
     const newBl = newerData.blacklist?.listed || false;
-    if (oldBl !== newBl) {
+    // Without an answer from any list, "not listed" does not mean clean
+    const isKnown = (b: typeof olderData.blacklist) => !!b && (b.listed || b.cleanCount > 0);
+    if (oldBl !== newBl && isKnown(olderData.blacklist) && isKnown(newerData.blacklist)) {
       deltas.push({ field: "blacklist", from: oldBl ? "listed" : "clean", to: newBl ? "LISTED" : "clean", severity: newBl ? "critical" : "info" });
     }
   }

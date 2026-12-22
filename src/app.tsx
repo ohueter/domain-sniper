@@ -1628,7 +1628,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
                         {selected.ssl && !selected.ssl.error && selected.ssl.valid && <text content="| SSL OK" fg={theme.primary} />}
                         {selected.ssl && !selected.ssl.error && !selected.ssl.valid && <text content="| SSL Bad" fg={theme.error} />}
                         {selected.blacklist?.listed && <text content="| BLACKLISTED" fg={theme.error} />}
-                        {selected.blacklist && !selected.blacklist.listed && <text content="| Clean" fg={theme.textDisabled} />}
+                        {selected.blacklist && !selected.blacklist.listed && selected.blacklist.cleanCount > 0 && <text content="| Clean" fg={theme.textDisabled} />}
                         {selected.waf?.detected && <text content={`| WAF: ${selected.waf.waf}`} fg={theme.textDisabled} />}
                         {selected.techStack?.cms && <text content={`| ${selected.techStack.cms}`} fg={theme.textDisabled} />}
                         {selected.domainAge && <text content={`| ${selected.domainAge} old`} fg={theme.textDisabled} />}
@@ -1864,6 +1864,12 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
                             <text content="⚠" fg={theme.error} />
                             <text content={l.name} fg={theme.error} />
                             {l.detail && <text content={l.detail} fg={theme.textDisabled} />}
+                          </box>
+                        ))}
+                        {selected.blacklist.lists.filter((l) => l.error).map((l) => (
+                          <box key={l.name} flexDirection="row" gap={1}>
+                            <text content="┃" fg={theme.borderSubtle} />
+                            <text content={`? ${l.name} could not be checked: ${l.error}`} fg={theme.textDisabled} />
                           </box>
                         ))}
                         <text content="" />

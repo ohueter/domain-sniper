@@ -39,7 +39,7 @@ core/
     ├── social-check.ts        Username availability (12 platforms)
     ├── tech-stack.ts          Technology detection (40+)
     ├── backlinks.ts           PageRank + CommonCrawl estimation
-    ├── blacklist-check.ts     DNS blocklist reputation (8 lists)
+    ├── blacklist-check.ts     DNS blocklist reputation (3 lists)
     ├── email-security.ts      SPF/DKIM/DMARC audit
     ├── security-headers.ts    HTTP security headers (A+ to F)
     ├── waf-detect.ts          WAF fingerprinting (10 vendors)

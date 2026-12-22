@@ -68,7 +68,7 @@ Actively probes the target's servers. Only use it on domains you are allowed to 
 - **Security Headers** -- 9 headers, A+ to F grading
 - **Email Security** -- SPF/DKIM/DMARC audit
 - **WAF Detection** -- 10 firewalls (Cloudflare, AWS, Akamai, etc.)
-- **Blacklist Check** -- 8 DNS blocklists
+- **Blacklist Check** -- Spamhaus DBL, SURBL and URIBL
 - **Sensitive Paths** -- 37 paths (.env, .git, admin panels, SQL dumps)
 - **CORS Check** -- 6 attack vectors
 - **Cert Transparency** -- Subdomain discovery via crt.sh

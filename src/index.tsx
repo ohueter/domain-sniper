@@ -11,7 +11,7 @@ import { sanitizeDomainList, safePath, detectTldTypo, parseMaxPrice } from "./co
 import { bashCompletions, zshCompletions, fishCompletions } from "./completions.js";
 import { checkSocialMedia } from "./core/features/social-check.js";
 import { detectTechStack } from "./core/features/tech-stack.js";
-import { checkBlacklists } from "./core/features/blacklist-check.js";
+import { checkBlacklists, describeBlacklists } from "./core/features/blacklist-check.js";
 import { estimateBacklinks } from "./core/features/backlinks.js";
 import { scanPorts } from "./core/features/port-scanner.js";
 import { reverseIpLookup } from "./core/features/reverse-ip.js";
@@ -856,12 +856,8 @@ program
 
     // Blacklist
     if (blacklist) {
-      if (blacklist.listed) {
-        const names = blacklist.lists.filter((l) => l.listed).map((l) => l.name).join(", ");
-        console.log(`${b}${r}BLACKLISTED: ${names}${x}`);
-      } else {
-        console.log(`${b}REPUTATION${x}: ${g}clean (${blacklist.cleanCount}/${blacklist.lists.length})${x}`);
-      }
+      const color = blacklist.listed ? r : blacklist.cleanCount > 0 ? g : "";
+      console.log(`${b}REPUTATION${x}: ${color}${describeBlacklists(blacklist)}${x}`);
       console.log();
     }
 
@@ -1657,12 +1653,7 @@ async function runHeadless(domains: string[], options: CliOptions) {
 
       // Blacklist
       if (blacklistResult) {
-        if (blacklistResult.listed) {
-          const names = blacklistResult.lists.filter((l) => l.listed).map((l) => l.name).join(", ");
-          console.log(`    \x1b[31mBLACKLISTED: ${names}\x1b[0m`);
-        } else {
-          console.log(`    Reputation: clean (${blacklistResult.cleanCount}/${blacklistResult.lists.length})`);
-        }
+        console.log(`    ${blacklistResult.listed ? "\x1b[31m" : ""}Reputation: ${describeBlacklists(blacklistResult)}\x1b[0m`);
       }
 
       // Backlinks
