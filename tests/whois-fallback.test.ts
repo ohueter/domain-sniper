@@ -38,6 +38,8 @@ describe("RDAP first, then whois", () => {
   };
 
   beforeAll(() => {
+    writeFileSync(join(bin, "dig"), "#!/bin/sh\n"); // finds nothing, without waiting for the network
+    chmodSync(join(bin, "dig"), 0o755);
     process.env.PATH = `${bin}:${originalPath}`;
     whoisCalls = async () => (await Bun.file(join(bin, "calls")).text()).split("\n").length - 1;
     globalThis.fetch = (async (input: string | URL | Request) => {
