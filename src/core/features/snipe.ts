@@ -23,6 +23,7 @@ export interface SnipeConfig {
 
 export interface SnipeTarget {
   domain: string;
+  maxPrice: number | null;
   expiryDate: string | null;
   status: SnipeStatus;
   phase: SnipePhase;
@@ -281,10 +282,11 @@ export class SnipeEngine {
 
 export function snipeDomain(domain: string, options: {
   expiryDate?: string;
-  maxPrice?: number;
+  /** null removes the limit of a domain that is already on the list, undefined keeps it */
+  maxPrice?: number | null;
 } = {}): number {
   assertValidDomain(domain);
-  if (options.maxPrice !== undefined && !(options.maxPrice > 0)) {
+  if (options.maxPrice != null && !(options.maxPrice > 0)) {
     throw new Error("Maximum price must be a positive number");
   }
   return addSnipe(domain, {
@@ -301,6 +303,7 @@ export function getSnipeTargets(): SnipeTarget[] {
   const snipes = getActiveSnipes();
   return snipes.map((s: any) => ({
     domain: s.domain,
+    maxPrice: s.max_price,
     expiryDate: s.expiry_date,
     status: s.status,
     phase: s.phase,

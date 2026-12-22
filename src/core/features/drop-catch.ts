@@ -10,6 +10,7 @@ const execFileAsync = promisify(execFile);
 export interface DropCatchConfig {
   domain: string;
   registrarConfig: RegistrarConfig;
+  maxPrice?: number;              // in the currency of the registrar account (default: no limit)
   pollIntervalMs?: number;       // how often to check (default: 30000 = 30s)
   maxAttempts?: number;           // max polling cycles (default: 2880 = 24h at 30s)
   onStatus?: (status: DropCatchStatus) => void;
@@ -125,7 +126,7 @@ export class DropCatcher {
           this.emit("registering", "Domain is available! Attempting registration...");
 
           // Attempt registration immediately
-          const result = await registerDomain(this.config.domain, this.config.registrarConfig);
+          const result = await registerDomain(this.config.domain, this.config.registrarConfig, { maxPrice: this.config.maxPrice });
 
           if (result.success) {
             this._succeeded = true;

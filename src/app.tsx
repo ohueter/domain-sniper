@@ -9,7 +9,7 @@ import { readFileSync, existsSync } from "fs";
 import { theme, borders, statusStyle, type DomainStatus } from "./core/theme.js";
 import type { DomainEntry } from "./core/types.js";
 import { createEmptyEntry } from "./core/types.js";
-import { sanitizeDomainList, safePath, detectTldTypo } from "./core/validate.js";
+import { sanitizeDomainList, safePath, detectTldTypo, parseMaxPrice } from "./core/validate.js";
 import { lookupDns } from "./core/features/dns-details.js";
 import { httpProbe } from "./core/features/http-probe.js";
 import { checkWayback } from "./core/features/wayback.js";
@@ -28,7 +28,7 @@ import { checkMarketplaces } from "./core/features/marketplace.js";
 import { describeFound, notify, type FoundDomain } from "./core/features/notify.js";
 import { generateSuggestions, generateScoredSuggestions } from "./core/features/domain-suggest.js";
 import { addToPortfolio } from "./core/features/portfolio.js";
-import { snipeDomain, getSnipeTargets, cancelSnipe } from "./core/features/snipe.js";
+import { snipeDomain, getSnipeTargets } from "./core/features/snipe.js";
 import { checkSocialMedia, getAvailablePlatforms } from "./core/features/social-check.js";
 import { detectTechStack } from "./core/features/tech-stack.js";
 import { checkBlacklists } from "./core/features/blacklist-check.js";
@@ -49,13 +49,13 @@ import { checkCors } from "./core/features/cors-check.js";
 import { groupDomains, shouldShowGroups, type DomainGroup } from "./core/features/grouping.js";
 import { getTimeline, loadHistoryScan, type HistoryTimeline } from "./core/features/history.js";
 import { upsertDomain, saveScan, getCached, setCache, clearCache, getScanHistory, getLatestScan, getDomainByName, createSession as dbCreateSession, updateSessionCount, getDbStats, getAllDomains, getPortfolioExpiring } from "./core/db.js";
-import { getPortfolioDashboard, getUnacknowledgedAlerts, acknowledgeAllAlerts, getMonthlyReport, addTransaction, updatePortfolioStatus, getCategories, getSnipeStats, type PortfolioStatus, type TransactionType } from "./core/db.js";
+import { getPortfolioDashboard, getUnacknowledgedAlerts, acknowledgeAllAlerts, getMonthlyReport, addTransaction, updatePortfolioStatus, getCategories, type PortfolioStatus, type TransactionType } from "./core/db.js";
 import { generateRenewalCalendar, estimateAnnualRenewalCost } from "./core/features/portfolio-monitor.js";
 
 // ─── Types ────────────────────────────────────────────────
 
 type Mode = "idle" | "input" | "scanning" | "done" | "watching";
-type InputMode = "domain" | "file" | "expand" | "variations" | "export" | "load" | "suggest";
+type InputMode = "domain" | "file" | "expand" | "variations" | "export" | "load" | "suggest" | "snipe";
 
 interface AppProps {
   initialDomains?: string[];
@@ -109,6 +109,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
   const foundInScan = useRef<FoundDomain[]>([]);
   // Purchase waiting for the user to press y, and the overlay describing it
   const pendingPurchase = useRef<(() => void) | null>(null);
+  const snipePrompt = useRef<{ entry: DomainEntry; previousMode: Mode } | null>(null);
   const [purchasePrompt, setPurchasePrompt] = useState<string[] | null>(null);
 
   useEffect(() => { domainsCountRef.current = domains.length; }, [domains.length]);
@@ -445,12 +446,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
       // Snipe
       if (key === "z") {
         setShowActionMenu(false);
-        if (selected.status === "taken" || selected.status === "expired") {
-          snipeDomain(selected.domain, { expiryDate: selected.whois?.expiryDate || undefined });
-          log(`Sniping ${selected.domain}`, theme.warning);
-        } else if (selected.status === "available") {
-          log(`Already available — press r to register`, theme.primary);
-        }
+        askForSnipe(selected);
         return;
       }
 
@@ -600,6 +596,11 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
 
     // ── Input mode ──
     if (mode === "input") {
+      if (key === "escape" && inputMode === "snipe") {
+        log("Cancelled — snipe list not changed", theme.textMuted);
+        closeSnipePrompt();
+        return;
+      }
       if (key === "escape") { setMode(domains.length > 0 ? "done" : "idle"); return; }
       return;
     }
@@ -620,51 +621,8 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
       return;
     }
 
-    // Snipe selected domain (merged with drop catch for expired domains)
-    if (key === "z" && selected) {
-      if (selected.status === "expired" || selected.whois?.expired) {
-        // Expired domain — start snipe + drop catch
-        snipeDomain(selected.domain, {
-          expiryDate: selected.whois?.expiryDate || undefined,
-        });
-        log(`${selected.domain} added to snipe list (expired)`, theme.warning);
-        log(`Run 'domain-sniper snipe run' to start the engine`, theme.textDisabled);
-        // Also offer drop catch if registrar is configured — it buys without asking again
-        if (registrarConfig?.apiKey) {
-          const domain = selected.domain;
-          askToConfirm([
-            `Buy ${domain} via ${registrarLabel(registrarConfig)} as soon as it drops?`,
-            "",
-            "  Checks every 30s for up to 24h, then buys without asking again.",
-            "  There is no price limit.",
-          ], () => {
-            const catcher = createDropCatcher({
-              domain,
-              registrarConfig,
-              pollIntervalMs: 30000,
-              maxAttempts: 2880,
-              onStatus: (status: DropCatchStatus) => log(formatDropCatchStatus(status), status.phase === "success" ? theme.primary : status.phase === "failed" ? theme.error : theme.info),
-              onSuccess: (d: string) => log(`DROP CAUGHT: ${d}!`, theme.primary),
-              onFailed: (d: string, err: string) => log(`Drop catch failed for ${d}: ${err}`, theme.error),
-              onNotifyError: (message: string) => log(message, theme.error),
-            });
-            void catcher.start();
-            log(`Drop catch started for ${domain} (polling every 30s)`, theme.info);
-          });
-        }
-      } else if (selected.status === "taken") {
-        snipeDomain(selected.domain, {
-          expiryDate: selected.whois?.expiryDate || undefined,
-        });
-        log(`Sniping ${selected.domain} — watching for expiry`, theme.info);
-        log(`Run 'domain-sniper snipe run' to start the engine`, theme.textDisabled);
-      } else if (selected.status === "available") {
-        log(`${selected.domain} is already available — press r to register now`, theme.primary);
-      } else {
-        log(`Cannot snipe ${selected.domain} (status: ${selected.status})`, theme.textMuted);
-      }
-      return;
-    }
+    // Snipe selected domain
+    if (key === "z" && selected) { askForSnipe(selected); return; }
 
     // ── Navigation ──
     if (mode === "scanning" || mode === "done" || mode === "watching") {
@@ -913,10 +871,76 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
     log(result.success ? `★ ${result.message}` : `FAIL ${domain}: ${result.error}`, result.success ? theme.secondary : theme.error);
   };
 
+  // ─── Snipe ──────────────────────────────────────────────
+
+  const askForSnipe = (entry: DomainEntry) => {
+    if (entry.status === "available") {
+      log(`${entry.domain} is already available — press r to register now`, theme.primary);
+    } else if (entry.status !== "taken" && entry.status !== "expired") {
+      log(`Cannot snipe ${entry.domain} (status: ${entry.status})`, theme.textMuted);
+    } else if (processingRef.current) {
+      log("Wait for the scan to finish, then press z again", theme.textMuted);
+    } else {
+      const current = getSnipeTargets().find((t) => t.domain === entry.domain);
+      if (current) log(`${entry.domain} is already on the snipe list — change its price limit, or Esc to keep it`, theme.textMuted);
+      snipePrompt.current = { entry, previousMode: mode };
+      setInputMode("snipe");
+      setInputValue(current?.maxPrice ? String(current.maxPrice) : "");
+      setMode("input");
+    }
+  };
+
+  const closeSnipePrompt = () => {
+    setMode(snipePrompt.current?.previousMode ?? "done");
+    snipePrompt.current = null;
+  };
+
+  const submitSnipe = (value: string) => {
+    const entry = snipePrompt.current?.entry;
+    if (!entry) return;
+    let maxPrice: number | null = null;
+    try {
+      if (value) maxPrice = parseMaxPrice(value);
+    } catch (err: unknown) {
+      log(`${err instanceof Error ? err.message : "Invalid price"} — try again, or Esc to cancel`, theme.error);
+      return;
+    }
+    const { domain } = entry;
+    const limit = maxPrice === null ? "without a price limit" : `for up to ${formatPrice(maxPrice, entry.registrarCheck?.currency)}`;
+    snipeDomain(domain, { expiryDate: entry.whois?.expiryDate || undefined, maxPrice });
+    log(`Sniping ${domain} ${limit}`, theme.warning);
+    log(`The snipe engine buys it. If it is not running: domain-sniper snipe run`, theme.textDisabled);
+    closeSnipePrompt();
+
+    // An expired domain can drop soon. Drop catch watches it from here, without the engine.
+    if (entry.status !== "expired" || !registrarConfig?.apiKey) return;
+    askToConfirm([
+      `Also watch ${domain} from this window, if the snipe engine is not running?`,
+      "",
+      `  Checks every 30s for up to 24h, then buys ${limit}`,
+      `  via ${registrarLabel(registrarConfig)} without asking again.`,
+    ], () => {
+      const catcher = createDropCatcher({
+        domain,
+        registrarConfig,
+        maxPrice: maxPrice ?? undefined,
+        pollIntervalMs: 30000,
+        maxAttempts: 2880,
+        onStatus: (status: DropCatchStatus) => log(formatDropCatchStatus(status), status.phase === "success" ? theme.primary : status.phase === "failed" ? theme.error : theme.info),
+        onSuccess: (d: string) => log(`DROP CAUGHT: ${d}!`, theme.primary),
+        onFailed: (d: string, err: string) => log(`Drop catch failed for ${d}: ${err}`, theme.error),
+        onNotifyError: (message: string) => log(message, theme.error),
+      });
+      void catcher.start();
+      log(`Drop catch started for ${domain} (polling every 30s)`, theme.info);
+    });
+  };
+
   // ─── Submit handler ─────────────────────────────────────
 
   const handleSubmit = (value: string) => {
     const v = value.trim();
+    if (inputMode === "snipe") { submitSnipe(v); return; }
     if (!v) return;
 
     if (inputMode === "file") {
@@ -1035,8 +1059,8 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
   const dLine = (w: number) => "═".repeat(Math.max(1, w - 2));
   const logPanelH = Math.max(4, Math.floor((height - 5) * 0.28));
 
-  const inputLabel = inputMode === "suggest" ? "SUGGEST" : inputMode === "file" ? "FILE" : inputMode === "expand" ? "EXPAND" : inputMode === "export" ? "EXPORT" : inputMode === "load" ? "LOAD" : "SCAN";
-  const inputPlaceholder = inputMode === "suggest" ? "Enter a keyword (e.g., startup, cloud)" : inputMode === "file" ? "/path/to/domains.txt" : inputMode === "expand" ? "coolstartup" : inputMode === "export" ? "results.csv or results.json" : inputMode === "load" ? "session-id or path" : "domains or /path/to/file";
+  const inputLabel = inputMode === "snipe" ? `MAX PRICE FOR ${snipePrompt.current?.entry.domain ?? ""}` : inputMode === "suggest" ? "SUGGEST" : inputMode === "file" ? "FILE" : inputMode === "expand" ? "EXPAND" : inputMode === "export" ? "EXPORT" : inputMode === "load" ? "LOAD" : "SCAN";
+  const inputPlaceholder = inputMode === "snipe" ? "e.g. 50 (empty: no limit, Esc: cancel)" : inputMode === "suggest" ? "Enter a keyword (e.g., startup, cloud)" : inputMode === "file" ? "/path/to/domains.txt" : inputMode === "expand" ? "coolstartup" : inputMode === "export" ? "results.csv or results.json" : inputMode === "load" ? "session-id or path" : "domains or /path/to/file";
 
   // ─── Render ─────────────────────────────────────────────
 
@@ -1082,9 +1106,9 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
             )}
             {(() => {
               try {
-                const snipeStats = getSnipeStats();
-                return snipeStats.total > 0 ? (
-                  <text content={`⊕ ${snipeStats.total} sniping`} fg={theme.warning} />
+                const targets = getSnipeTargets();
+                return targets.length > 0 ? (
+                  <text content={`⊕ ${targets.length} sniping`} fg={theme.warning} />
                 ) : null;
               } catch { return null; }
             })()}
@@ -1310,7 +1334,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
           <box flexDirection="row" paddingLeft={1} flexShrink={0}>
             <text content=" LOG" fg={theme.textMuted} />
           </box>
-          <scrollbox height={logPanelH} paddingLeft={1} minHeight={0} scrollbarOptions={{ visible: false }}>
+          <scrollbox height={logPanelH} paddingLeft={1} minHeight={0} scrollbarOptions={{ visible: false }} stickyScroll stickyStart="bottom">
             {logs.map((l) => (
               <box key={l.id} flexDirection="row" gap={1}>
                 <text content={l.time} fg={theme.textDisabled} />

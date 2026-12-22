@@ -307,6 +307,84 @@ describe("interactive app", () => {
     }
   }, 20_000);
 
+  describe("z asks for a price limit", () => {
+    let path = process.env.PATH;
+    beforeEach(() => { path = process.env.PATH; });
+    /** From now on, whois describes every domain like this. */
+    const whoisSays = (answer: string) => {
+      const bin = mkdtempSync(join(tmpdir(), "domain-sniper-test-"));
+      writeFileSync(join(bin, "whois"), `#!/bin/sh\necho '${answer}'\n`);
+      chmodSync(join(bin, "whois"), 0o755);
+      process.env.PATH = `${bin}:${path}`;
+    };
+    afterEach(() => { process.env.PATH = path; });
+    const type = async (ui: Awaited<ReturnType<typeof testRender>>, text: string) => {
+      await ui.mockInput.typeText(text);
+      ui.mockInput.pressEnter();
+      await Bun.sleep(60);
+      await ui.renderOnce();
+      return ui.captureCharFrame();
+    };
+
+    test("sets, shows, changes and removes the limit", async () => {
+      whoisSays("Registrar: Somebody");
+      const { ui, press } = await open(["limit-test.invalid"]);
+      const limit = () => getSnipe("limit-test.invalid")?.max_price;
+      try {
+        expect(await press("z")).toContain("MAX PRICE FOR limit-test.invalid");
+        expect(limit()).toBeUndefined(); // nothing is added before the answer
+
+        const refused = await type(ui, "abc");
+        expect(refused).toContain("Invalid maximum price");
+        expect(refused).toContain("MAX PRICE FOR");
+        expect(limit()).toBeUndefined();
+        for (let i = 0; i < 3; i++) ui.mockInput.pressBackspace();
+
+        expect(await type(ui, "50")).toContain("up to 50");
+        expect(getSnipe("limit-test.invalid")).toMatchObject({ max_price: 50, status: "watching" });
+
+        // Again: shows the current limit. Escape keeps it.
+        expect(await press("z")).toMatch(/MAX PRICE FOR limit-test\.invalid\s+50/);
+        ui.mockInput.pressEscape();
+        await Bun.sleep(150);
+        expect(limit()).toBe(50);
+
+        await press("z");
+        expect(await type(ui, "0")).toContain("500.00 EUR");
+        expect(limit()).toBe(500);
+
+        await press("z");
+        for (let i = 0; i < 3; i++) ui.mockInput.pressBackspace();
+        expect(await type(ui, "")).toMatch(/without a\s/);
+        expect(limit()).toBeNull();
+        expect(api.count("domain.create")).toBe(0);
+      } finally {
+        ui.renderer.destroy();
+        cancelSnipe("limit-test.invalid");
+      }
+    }, 20_000);
+
+    test("the limit also applies to drop catch, which needs a yes", async () => {
+      whoisSays("Registrar: Somebody\nExpiry Date: 2020-01-01T00:00:00Z");
+      const { ui, press, until } = await open(["expired-test.invalid"]);
+      try {
+        await press("z");
+        const prompt = await type(ui, "5");
+        expect(prompt).toContain("Also watch expired-test.invalid");
+        expect(prompt).toContain("then buys for up to 5");
+        expect(getSnipe("expired-test.invalid")?.max_price).toBe(5);
+
+        whoisSays("No match for domain");
+        await press("y");
+        await until((f) => f.includes("Drop catch failed") && f.includes("5.00 EUR"));
+        expect(api.count("domain.create")).toBe(0);
+      } finally {
+        ui.renderer.destroy();
+        cancelSnipe("expired-test.invalid");
+      }
+    }, 20_000);
+  });
+
   test("recon is off, and buying needs r followed by y", async () => {
     const { ui, press, until, first } = await open();
     try {

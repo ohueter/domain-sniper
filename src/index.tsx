@@ -1198,11 +1198,11 @@ snipeCmd
     console.log(`\nSnipe Targets (${stats.total} total — ${stats.watching} watching, ${stats.expiring} expiring, ${stats.dropping} dropping, ${stats.registered} registered):\n`);
     if (targets.length === 0) { console.log("  No active snipe targets. Add one: domain-sniper snipe add example.com\n"); return; }
 
-    console.log(`  ${"DOMAIN".padEnd(30)} ${"STATUS".padEnd(12)} ${"PHASE".padEnd(12)} ${"CHECKS".padEnd(8)} LAST CHECK`);
-    console.log(`  ${"─".repeat(30)} ${"─".repeat(12)} ${"─".repeat(12)} ${"─".repeat(8)} ${"─".repeat(20)}`);
+    console.log(`  ${"DOMAIN".padEnd(30)} ${"STATUS".padEnd(12)} ${"PHASE".padEnd(12)} ${"MAX PRICE".padEnd(10)} ${"CHECKS".padEnd(8)} LAST CHECK`);
+    console.log(`  ${"─".repeat(30)} ${"─".repeat(12)} ${"─".repeat(12)} ${"─".repeat(10)} ${"─".repeat(8)} ${"─".repeat(20)}`);
     for (const t of targets) {
       const statusColor = t.status === "dropping" ? "\x1b[31m" : t.status === "expiring" ? "\x1b[33m" : "\x1b[90m";
-      console.log(`  ${t.domain.padEnd(30)} ${statusColor}${t.status.padEnd(12)}\x1b[0m ${t.phase.padEnd(12)} ${String(t.checkCount).padEnd(8)} ${t.lastChecked || "never"}`);
+      console.log(`  ${t.domain.padEnd(30)} ${statusColor}${t.status.padEnd(12)}\x1b[0m ${t.phase.padEnd(12)} ${(t.maxPrice?.toFixed(2) ?? "none").padEnd(10)} ${String(t.checkCount).padEnd(8)} ${t.lastChecked || "never"}`);
     }
     console.log();
   });

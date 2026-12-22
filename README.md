@@ -120,7 +120,7 @@ Actively probes the target's servers. Only use it on domains you are allowed to 
 | Key | Action |
 |-----|--------|
 | `r` | Register domain (shows the price and asks first) |
-| `z` | Snipe (auto-register when it drops) |
+| `z` | Snipe (auto-register when it drops); asks for a price limit |
 | `p` | Add to portfolio |
 | `d` | Suggest similar names |
 | `v` | Generate variations |
@@ -292,8 +292,8 @@ Put values with special characters such as `$` or `#` in single quotes in `.env`
 | Update | `git pull && docker compose up -d --build` |
 
 - The engine picks up new domains within 30 seconds. You can close the dashboard; the engine keeps running.
-- Domains added with `z` in the dashboard have no price limit. Use `snipe add --max-price` to set one.
-- Drop catch in the dashboard only runs while the dashboard is open. Snipes do not need it.
+- To add a domain in the dashboard, scan it and press `z`. It asks for a price limit; press `z` again to change it.
+- For expired domains, the dashboard also offers to watch from its own window. Decline that on the server, where the engine already does it.
 - All data is in the Docker volume `data` (`~/.domain-sniper` in the container). It survives updates and `docker compose down`, but **not** `docker compose down -v`.
 - The list on the server is separate from the one on your own computer.
 

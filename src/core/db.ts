@@ -1247,7 +1247,9 @@ export type SnipeStatus = "watching" | "expiring" | "dropping" | "registering" |
 export type SnipePhase = "hourly" | "frequent" | "aggressive";
 
 export function addSnipe(domain: string, details: {
-  expiryDate?: string; registrarProvider?: string; maxPrice?: number;
+  expiryDate?: string; registrarProvider?: string;
+  /** null removes the limit of a domain that is already on the list, undefined keeps it */
+  maxPrice?: number | null;
 } = {}): number {
   const db = getDb();
   const result = db.run(`
@@ -1258,9 +1260,9 @@ export function addSnipe(domain: string, details: {
       phase = 'hourly',
       expiry_date = COALESCE(excluded.expiry_date, snipes.expiry_date),
       registrar_provider = COALESCE(excluded.registrar_provider, snipes.registrar_provider),
-      max_price = COALESCE(excluded.max_price, snipes.max_price),
+      max_price = CASE WHEN ? THEN NULL ELSE COALESCE(excluded.max_price, snipes.max_price) END,
       updated_at = datetime('now')
-  `, [domain, details.expiryDate || null, details.registrarProvider || null, details.maxPrice || null]);
+  `, [domain, details.expiryDate || null, details.registrarProvider || null, details.maxPrice || null, details.maxPrice === null]);
   return Number(result.lastInsertRowid);
 }
 
