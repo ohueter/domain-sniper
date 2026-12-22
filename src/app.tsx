@@ -332,10 +332,10 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
             const regResult = await registerDomain(newDomains[i]!, registrarConfig);
             setDomains((prev: DomainEntry[]) => {
               const u = [...prev];
-              if (u[globalIdx]) u[globalIdx] = { ...u[globalIdx]!, status: regResult.success ? "registered" : u[globalIdx]!.status, registration: regResult };
+              if (u[globalIdx]) u[globalIdx] = { ...u[globalIdx]!, status: regResult.success ? "registered" : result.status, registration: regResult };
               return u;
             });
-            if (regResult.success) log(`★ REG'd ${newDomains[i]}`, theme.secondary);
+            log(regResult.success ? `★ ${regResult.message}` : `FAIL ${newDomains[i]}: ${regResult.error}`, regResult.success ? theme.secondary : theme.error);
           } catch (err: unknown) {
             log(`REG failed: ${err instanceof Error ? err.message : "unknown"}`, theme.error);
           }
