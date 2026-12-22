@@ -1164,7 +1164,10 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
         const corrected: string[] = [];
         for (const d of list) {
           const suggestion = detectTldTypo(d);
-          if (suggestion) {
+          if (suggestion && autoRegister) {
+            log(`"${d}" — did you mean "${suggestion}"? Not corrected because of --auto-register`, theme.warning);
+            corrected.push(d);
+          } else if (suggestion) {
             log(`Auto-corrected: "${d}" → "${suggestion}"`, theme.warning);
             corrected.push(suggestion);
           } else {

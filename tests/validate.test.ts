@@ -120,9 +120,15 @@ describe("detectTldTypo", () => {
     expect(detectTldTypo("app.xyz")).toBeNull();
   });
 
-  test("suggests close matches via edit distance", () => {
+  test("corrects single-letter slips from the table", () => {
     expect(detectTldTypo("test.cim")).toBe("test.com");
     expect(detectTldTypo("test.vom")).toBe("test.com");
+  });
+
+  test("never changes real but less common TLDs", () => {
+    for (const tld of ["tv", "im", "cm", "li", "la", "art", "lol", "vip", "de", "team", "media"]) {
+      expect(detectTldTypo(`example.${tld}`)).toBeNull();
+    }
   });
 
   test("returns null for strings without dots", () => {

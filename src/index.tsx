@@ -1623,10 +1623,14 @@ async function runHeadless(domains: string[], options: CliOptions) {
     domainList.push(...parseDomainList(content));
   }
 
-  // Auto-detect and correct TLD typos before sanitization
-  const rawList = [...domainList];
+  // Auto-correct TLD typos before sanitization — but never when buying automatically,
+  // so that only domains the user actually typed can be registered
   domainList = domainList.map((d) => {
     const suggestion = detectTldTypo(d);
+    if (suggestion && options.autoRegister) {
+      console.error(`  Typo? "${d}" — did you mean "${suggestion}"? Not corrected because of --auto-register`);
+      return d;
+    }
     if (suggestion) {
       console.error(`  Typo? "${d}" → auto-corrected to "${suggestion}"`);
       return suggestion;
