@@ -19,6 +19,8 @@ git clone https://github.com/t-rhex/domain-sniper.git
 cd domain-sniper && bun install
 ```
 
+To run it around the clock on a server, see [Run it on a server with Docker](#run-it-on-a-server-with-docker).
+
 **Requirements:** [Bun](https://bun.sh) runtime, `whois` and `dig` CLI tools.
 
 ## Quick Start
@@ -200,13 +202,14 @@ Set any of these in `.env`. Every service you set gets every notification:
 
 You are notified when
 
+- you buy a domain in the TUI (`r`), or `--auto-register` buys one
 - a sniped domain expires, is about to drop, is bought, or could not be bought
 - a drop catch succeeds or gives up
 - a watched domain (`w`) becomes available or expires
 - a sniped domain could not be checked three times in a row
 - a scan in the TUI finds available or expired domains (one message per scan)
 
-macOS also shows desktop notifications, except for scans. Send a test message to every service with:
+macOS also shows desktop notifications, except for scans and purchases in the TUI. Send a test message to every service with:
 
 ```bash
 domsniper notify test
@@ -289,11 +292,42 @@ A deleted `.de` domain is held back for about 30 days before anyone can register
 
 ## Run it on a server with Docker
 
-The container runs the snipe engine around the clock and starts again after a crash or reboot. You need the repository and your `.env` in one folder on the server:
+The container runs the snipe engine around the clock and starts again after a crash or reboot. The server needs Git and Docker with Docker Compose, but not Bun.
 
-```bash
-docker compose up -d --build
-```
+1. Get the code:
+
+   ```bash
+   git clone https://github.com/ohueter/domain-sniper.git
+   cd domain-sniper
+   ```
+
+2. Create the settings file, which only you can read, and fill in your registrar and [notifications](#notifications). If you already have a `.env` on another computer, copy that one instead.
+
+   ```bash
+   cp .env.example .env
+   chmod 600 .env
+   ```
+
+3. Build and start it:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+4. Check that notifications arrive and that the engine is running:
+
+   ```bash
+   docker compose exec sniper domsniper notify test
+   docker compose logs
+   ```
+
+5. Open the dashboard and add domains:
+
+   ```bash
+   docker compose exec sniper domsniper
+   ```
+
+INWX uses its free test system until you set `INWX_ENV=production`, together with the login of your real account, and run `docker compose up -d` again. The log shows `inwx SANDBOX` as long as nothing real is bought.
 
 Put values with special characters such as `$` or `#` in single quotes in `.env`: `INWX_PASSWORD='pa$$word#1'`.
 
