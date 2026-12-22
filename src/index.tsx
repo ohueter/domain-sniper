@@ -7,7 +7,7 @@ import { lookupDns } from "./core/features/dns-details.js";
 import { httpProbe } from "./core/features/http-probe.js";
 import { checkWayback } from "./core/features/wayback.js";
 import { calculateDomainAge } from "./core/features/domain-age.js";
-import { sanitizeDomainList, safePath, detectTldTypo } from "./core/validate.js";
+import { sanitizeDomainList, safePath, detectTldTypo, parseMaxPrice } from "./core/validate.js";
 import { bashCompletions, zshCompletions, fishCompletions } from "./completions.js";
 import { checkSocialMedia } from "./core/features/social-check.js";
 import { detectTechStack } from "./core/features/tech-stack.js";
@@ -1358,17 +1358,25 @@ const snipeCmd = program
 snipeCmd
   .command("add <domain>")
   .description("Add a domain to snipe list")
-  .option("--max-price <price>", "Maximum price to pay")
+  .option("--max-price <price>", "Maximum price to pay, in your registrar account's currency")
   .action(async (domain: string, opts: { maxPrice?: string }) => {
     const { snipeDomain } = await import("./core/features/snipe.js");
     const { whoisLookup } = await import("./core/whois.js");
+
+    let maxPrice: number | undefined;
+    try {
+      maxPrice = opts.maxPrice !== undefined ? parseMaxPrice(opts.maxPrice) : undefined;
+    } catch (err: unknown) {
+      console.error(err instanceof Error ? err.message : "Invalid maximum price");
+      process.exit(1);
+    }
 
     console.log(`\nChecking ${domain}...`);
     const whois = await whoisLookup(domain);
 
     snipeDomain(domain, {
       expiryDate: whois.expiryDate || undefined,
-      maxPrice: opts.maxPrice ? parseFloat(opts.maxPrice) : undefined,
+      maxPrice,
     });
 
     if (whois.available) {

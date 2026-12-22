@@ -166,19 +166,24 @@ export class SnipeEngine {
       return;
     }
 
-    // Check price constraint
-    if (snipe.max_price) {
-      // We don't have real-time pricing here, so just attempt registration
-    }
-
     try {
-      const result = await registerDomain(domain, config);
+      // registerDomain refuses to buy if the price is above the limit or unknown
+      const maxPrice: number | undefined = snipe.max_price ?? this.config.maxPrice;
+      const result = await registerDomain(domain, config, { maxPrice });
 
       if (result.success) {
         markSnipeRegistered(domain);
         this.emit(domain, "registered", "aggressive", `SUCCESS — ${domain} registered!`);
         this.config.onRegistered?.(domain);
         await this.notify(domain, "registered", `${domain} has been REGISTERED successfully!`);
+      } else if (result.priceBlocked) {
+        // Retrying every 30s will not change the price — stop and tell the user
+        const error = result.error || "Price limit";
+        updateSnipeCheck(domain, `price-blocked: ${error}`);
+        updateSnipeStatus(domain, "failed");
+        this.emit(domain, "failed", "aggressive", `Not registered: ${error}`);
+        this.config.onFailed?.(domain, error);
+        await this.notify(domain, "failed", `${domain} is available but was not bought: ${error}`);
       } else {
         // Registration failed — keep trying
         updateSnipeCheck(domain, `reg-failed: ${result.error}`);
@@ -229,6 +234,9 @@ export function snipeDomain(domain: string, options: {
   maxPrice?: number;
 } = {}): number {
   assertValidDomain(domain);
+  if (options.maxPrice !== undefined && !(options.maxPrice > 0)) {
+    throw new Error("Maximum price must be a positive number");
+  }
   return addSnipe(domain, {
     expiryDate: options.expiryDate,
     maxPrice: options.maxPrice,

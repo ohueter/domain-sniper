@@ -60,6 +60,17 @@ export function detectTldTypo(domain: string): string | null {
 }
 
 /**
+ * Parse a price limit given by the user. Throws instead of falling back to "no limit".
+ */
+export function parseMaxPrice(input: string): number {
+  const price = input.trim() === "" ? NaN : Number(input);
+  if (!Number.isFinite(price) || price <= 0) {
+    throw new Error(`Invalid maximum price: "${input}" (use a positive number like 19.99)`);
+  }
+  return price;
+}
+
+/**
  * Check if a string is a valid session ID (alphanumeric + hyphens, max 100 chars)
  */
 export function isValidSessionId(id: string): boolean {

@@ -148,6 +148,7 @@ domsniper expiring --tld com             # Browse expiring domains
 
 # Sniping
 domsniper snipe add example.com           # Add snipe target
+domsniper snipe add example.com --max-price 20  # Do not pay more than 20
 domsniper snipe list                      # List targets
 domsniper snipe run                       # Start snipe engine
 domsniper dropcatch example.com           # Direct drop catch
@@ -193,6 +194,10 @@ Key settings:
 domsniper config --set concurrency=10
 domsniper config --set notifications.webhookUrl=https://hooks.slack.com/...
 ```
+
+### Price limits
+
+`--max-price` is in the currency of your registrar account. If the price is higher, or the registrar reports none (Namecheap, Cloudflare), nothing is bought.
 
 ## Architecture
 

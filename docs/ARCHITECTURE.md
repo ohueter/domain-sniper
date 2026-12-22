@@ -23,7 +23,7 @@ core/
 ├── types.ts           Shared type definitions (DomainEntry, 25+ interfaces)
 ├── validate.ts        Input validation (domain regex, path confinement, session IDs)
 ├── whois.ts           WHOIS lookup + DNS verification
-├── registrar.ts       GoDaddy / Namecheap / Cloudflare API integrations
+├── registrar.ts       GoDaddy / Namecheap / Cloudflare API integrations, price limits
 ├── theme.ts           Color palette + status styling
 ├── paths.ts           Shared path constants
 ├── index.ts           Barrel export

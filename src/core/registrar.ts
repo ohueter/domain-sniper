@@ -38,6 +38,8 @@ export interface RegistrationResult {
   message: string;
   orderId?: string;
   error?: string;
+  /** Not bought because of the price. Retrying will not help. */
+  priceBlocked?: boolean;
 }
 
 export interface AvailabilityCheckResult {
@@ -367,10 +369,40 @@ export async function checkAvailabilityViaRegistrar(
   }
 }
 
+/**
+ * Decide whether a purchase has to be refused because of its price.
+ * Returns the reason, or null if it may go ahead.
+ */
+export function getPriceBlock(
+  check: Pick<AvailabilityCheckResult, "price" | "currency">,
+  maxPrice?: number
+): string | null {
+  if (maxPrice === undefined) return null;
+  if (!(maxPrice > 0)) return "Invalid maximum price";
+  if (check.price === undefined) return "The registrar reports no price, so the maximum price cannot be checked";
+  if (check.price > maxPrice) {
+    return `Price ${formatPrice(check.price, check.currency)} is above the maximum of ${formatPrice(maxPrice, check.currency)}`;
+  }
+  return null;
+}
+
+/**
+ * Register a domain. With maxPrice (in the currency of the registrar account), the price is
+ * checked first and nothing is bought if it is higher or unknown.
+ */
 export async function registerDomain(
   domain: string,
-  config: RegistrarConfig
+  config: RegistrarConfig,
+  options: { maxPrice?: number } = {}
 ): Promise<RegistrationResult> {
+  if (options.maxPrice !== undefined) {
+    const check = await checkAvailabilityViaRegistrar(domain, config);
+    const refused = { success: false, domain, provider: config.provider, message: "Registration failed" };
+    if (check.error) return { ...refused, error: check.error };
+    const block = getPriceBlock(check, options.maxPrice);
+    if (block) return { ...refused, error: block, priceBlocked: true };
+  }
+
   switch (config.provider) {
     case "godaddy":
       return godaddyRegister(domain, config);
@@ -387,6 +419,10 @@ export async function registerDomain(
         error: `Unknown provider: ${config.provider}`,
       };
   }
+}
+
+export function formatPrice(price: number, currency: string = "USD"): string {
+  return currency === "USD" ? `$${price.toFixed(2)}` : `${price.toFixed(2)} ${currency}`;
 }
 
 /**
