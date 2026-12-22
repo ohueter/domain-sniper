@@ -25,8 +25,7 @@ import { rdapLookup } from "./core/features/rdap.js";
 import { checkSsl } from "./core/features/ssl-check.js";
 import { discoverSubdomains, getActiveSubdomains } from "./core/features/subdomain-discovery.js";
 import { checkMarketplaces } from "./core/features/marketplace.js";
-import { sendWebhook } from "./core/features/webhooks.js";
-import { loadConfig } from "./core/features/config.js";
+import { describeFound, notify, type FoundDomain } from "./core/features/notify.js";
 import { generateSuggestions, generateScoredSuggestions } from "./core/features/domain-suggest.js";
 import { addToPortfolio } from "./core/features/portfolio.js";
 import { snipeDomain, getSnipeTargets, cancelSnipe } from "./core/features/snipe.js";
@@ -125,7 +124,8 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
   const processingRef = useRef(false);
   const domainsCountRef = useRef(0);
   const logIdRef = useRef(2);
-  const appConfig = useRef(loadConfig());
+  // Available and expired domains of the current scan, for the notification at its end
+  const foundInScan = useRef<FoundDomain[]>([]);
   // Purchase waiting for the user to press y, and the overlay describing it
   const pendingPurchase = useRef<(() => void) | null>(null);
   const [purchasePrompt, setPurchasePrompt] = useState<string[] | null>(null);
@@ -240,16 +240,8 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
         try { saveWhoisSnapshot(entry.whois); } catch {}
       }
 
-      // Send webhook notification if configured
-      if ((entry.status === "available" || entry.status === "expired")) {
-        const cfg = appConfig.current;
-        if (cfg.notifications.webhookUrl) {
-          void sendWebhook(cfg.notifications.webhookUrl, {
-            domain: entry.domain,
-            status: entry.status,
-            timestamp: new Date().toISOString(),
-          }).catch(() => {});
-        }
+      if (entry.status === "available" || entry.status === "expired") {
+        foundInScan.current.push({ domain: entry.domain, status: entry.status });
       }
 
       // Save to cache (5 min TTL) and database
@@ -289,6 +281,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
     }
 
     processingRef.current = true;
+    foundInScan.current = [];
     setMode("scanning");
 
     let sessionId: number | undefined;
@@ -360,6 +353,11 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
     setScanProgress(null);
     setMode("done");
     log("━━━ Scan complete ━━━", theme.info);
+
+    // No desktop notification: whoever started the scan is looking at the result
+    if (foundInScan.current.length > 0) {
+      void notify(describeFound(foundInScan.current), { desktop: false, onError: (message) => log(message, theme.error) });
+    }
   }, [autoRegister, registrarConfig, processDomain, log, domains]);
 
   // ─── Marketplace loaders ────────────────────────────────

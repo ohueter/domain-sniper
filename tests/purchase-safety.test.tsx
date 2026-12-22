@@ -164,8 +164,8 @@ describe("watch mode", () => {
 });
 
 describe("interactive app", () => {
-  const open = async () => {
-    const ui = await testRender(<App initialDomains={["purchase-test.invalid"]} />, { width: 120, height: 40 });
+  const open = async (domains = ["purchase-test.invalid"]) => {
+    const ui = await testRender(<App initialDomains={domains} />, { width: 120, height: 40 });
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false; // updates arrive on their own here
     const frame = async () => { await ui.renderOnce(); return ui.captureCharFrame(); };
     const until = async (check: (frame: string) => boolean) => {
@@ -181,6 +181,28 @@ describe("interactive app", () => {
     await until((f) => f.includes("Scan complete") || f.includes("DONE") || /1\s+avl/.test(f));
     return { ui, press, until, first };
   };
+
+  test("a scan sends one notification for everything it found", async () => {
+    const messages: string[] = [];
+    const inwx = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (url !== "https://example.org/hook") return inwx(url, init);
+      messages.push(JSON.parse(String(init?.body)).details.message);
+      return new Response("ok");
+    }) as unknown as typeof fetch;
+    process.env.WEBHOOK_URL = "https://example.org/hook";
+    const { ui, until } = await open(["scan-a.invalid", "scan-b.invalid"]);
+    try {
+      await until(() => messages.length > 0);
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toStartWith("2 domains found:");
+      expect(messages[0]).toContain("scan-a.invalid: available");
+      expect(messages[0]).toContain("scan-b.invalid: available");
+    } finally {
+      delete process.env.WEBHOOK_URL;
+      ui.renderer.destroy();
+    }
+  }, 20_000);
 
   test("recon is off, and buying needs r followed by y", async () => {
     const { ui, press, until, first } = await open();
