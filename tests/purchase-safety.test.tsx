@@ -2,6 +2,8 @@ import { test, expect, describe, beforeAll, beforeEach, afterAll, afterEach } fr
 import { chmodSync, mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
+import { testRender } from "@opentui/react/test-utils";
+import { App } from "../src/app.js";
 import { closeInwxSessions } from "../src/core/inwx.js";
 import { getPriceBlock, registerDomain, type RegistrarConfig } from "../src/core/registrar.js";
 import { closeDb, getSnipe, setDbPath } from "../src/core/db.js";
@@ -118,4 +120,49 @@ describe("snipe engine", () => {
     expect(catcher.running).toBe(false);
     expect(api.count("domain.create")).toBe(0);
   });
+});
+
+describe("interactive app", () => {
+  const open = async () => {
+    const ui = await testRender(<App initialDomains={["purchase-test.invalid"]} />, { width: 120, height: 40 });
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false; // updates arrive on their own here
+    const frame = async () => { await ui.renderOnce(); return ui.captureCharFrame(); };
+    const until = async (check: (frame: string) => boolean) => {
+      for (let i = 0; i < 200; i++) {
+        const current = await frame();
+        if (check(current)) return current;
+        await Bun.sleep(50);
+      }
+      throw new Error(`Timed out. Last frame:\n${await frame()}`);
+    };
+    const press = async (key: string) => { ui.mockInput.pressKey(key); await Bun.sleep(60); return frame(); };
+    const first = await frame();
+    await until((f) => f.includes("Scan complete") || f.includes("DONE") || /1\s+avl/.test(f));
+    return { ui, press, until, first };
+  };
+
+  test("recon is off, and buying needs r followed by y", async () => {
+    const { ui, press, until, first } = await open();
+    try {
+      expect(first).toContain("recon off");
+      expect(first.split("\n")[0]).not.toContain("RECON"); // badge in the title bar
+
+      const prompt = await press("r");
+      expect(prompt).toContain("CONFIRM PURCHASE");
+      expect(prompt).toContain("purchase-test.invalid — 11.90 EUR");
+      expect(prompt).toContain("inwx SANDBOX");
+      expect(api.count("domain.create")).toBe(0);
+
+      // Holding r down, or pressing anything but y, cancels
+      expect(await press("r")).not.toContain("CONFIRM PURCHASE");
+      expect(await press("y")).not.toContain("CONFIRM PURCHASE");
+      expect(api.count("domain.create")).toBe(0);
+
+      await press("r");
+      await press("y");
+      await until(() => api.count("domain.create") === 1);
+    } finally {
+      ui.renderer.destroy();
+    }
+  }, 20_000);
 });

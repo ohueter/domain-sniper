@@ -102,7 +102,6 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
   const [watchCycle, setWatchCycle] = useState(0);
   const [intelTab, setIntelTab] = useState<IntelTab>("overview");
   const [scanProgress, setScanProgress] = useState<{ current: number; total: number } | null>(null);
-  const [confirmBulkRegister, setConfirmBulkRegister] = useState(false);
   const [showGroups, setShowGroups] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [historyIndex, setHistoryIndex] = useState(0);
@@ -127,6 +126,9 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
   const domainsCountRef = useRef(0);
   const logIdRef = useRef(2);
   const appConfig = useRef(loadConfig());
+  // Purchase waiting for the user to press y, and the overlay describing it
+  const pendingPurchase = useRef<(() => void) | null>(null);
+  const [purchasePrompt, setPurchasePrompt] = useState<string[] | null>(null);
 
   useEffect(() => { domainsCountRef.current = domains.length; }, [domains.length]);
 
@@ -441,6 +443,16 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
     if (ctrl && key === "c") { watcher?.stop(); renderer.destroy(); process.exit(0); }
     if (key === "q" && mode !== "input") { watcher?.stop(); renderer.destroy(); process.exit(0); }
 
+    // ── Purchase confirmation: y buys, any other key cancels ──
+    const buy = pendingPurchase.current;
+    if (buy) {
+      pendingPurchase.current = null;
+      setPurchasePrompt(null);
+      if (key === "y") buy();
+      else log("Cancelled — nothing bought", theme.textMuted);
+      return;
+    }
+
     // Toggle help
     if (key === "?" && mode !== "input") { setShowHelp((v) => !v); return; }
     if (showHelp && key === "escape") { setShowHelp(false); return; }
@@ -498,7 +510,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
       // Register
       if (key === "r" && (selected.status === "available" || selected.status === "expired") && registrarConfig?.apiKey) {
         setShowActionMenu(false);
-        void handleRegister(idx);
+        confirmRegister([selected]);
         return;
       }
 
@@ -744,11 +756,6 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
       return;
     }
 
-    // Cancel bulk register on any other key
-    if (confirmBulkRegister && key !== "a") {
-      setConfirmBulkRegister(false);
-    }
-
     // ── Input triggers ──
     if (mode !== "input" && mode !== "scanning") {
       if (key === "/" || key === "i") { setInputMode("domain"); setMode("input"); setInputValue(""); return; }
@@ -794,21 +801,29 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
         snipeDomain(selected.domain, {
           expiryDate: selected.whois?.expiryDate || undefined,
         });
-        log(`Sniping ${selected.domain} — expired, will auto-register when it drops`, theme.warning);
+        log(`${selected.domain} added to snipe list (expired)`, theme.warning);
         log(`Run 'domain-sniper snipe run' to start the engine`, theme.textDisabled);
-        // Also start drop catch if registrar is configured
+        // Also offer drop catch if registrar is configured — it buys without asking again
         if (registrarConfig?.apiKey) {
-          const catcher = createDropCatcher({
-            domain: selected.domain,
-            registrarConfig: registrarConfig!,
-            pollIntervalMs: 30000,
-            maxAttempts: 2880,
-            onStatus: (status: DropCatchStatus) => log(formatDropCatchStatus(status), status.phase === "success" ? theme.primary : status.phase === "failed" ? theme.error : theme.info),
-            onSuccess: (d: string) => log(`DROP CAUGHT: ${d}!`, theme.primary),
-            onFailed: (d: string, err: string) => log(`Drop catch failed for ${d}: ${err}`, theme.error),
+          const domain = selected.domain;
+          askToConfirm([
+            `Buy ${domain} via ${registrarLabel(registrarConfig)} as soon as it drops?`,
+            "",
+            "  Checks every 30s for up to 24h, then buys without asking again.",
+            "  There is no price limit.",
+          ], () => {
+            const catcher = createDropCatcher({
+              domain,
+              registrarConfig,
+              pollIntervalMs: 30000,
+              maxAttempts: 2880,
+              onStatus: (status: DropCatchStatus) => log(formatDropCatchStatus(status), status.phase === "success" ? theme.primary : status.phase === "failed" ? theme.error : theme.info),
+              onSuccess: (d: string) => log(`DROP CAUGHT: ${d}!`, theme.primary),
+              onFailed: (d: string, err: string) => log(`Drop catch failed for ${d}: ${err}`, theme.error),
+            });
+            void catcher.start();
+            log(`Drop catch started for ${domain} (polling every 30s)`, theme.info);
           });
-          catcher.start();
-          log(`Drop catch started for ${selected.domain} (polling every 30s)`, theme.info);
         }
       } else if (selected.status === "taken") {
         snipeDomain(selected.domain, {
@@ -850,7 +865,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
       // Register (Issue 5: feedback on all statuses)
       else if (key === "r" && selected) {
         if ((selected.status === "available" || selected.status === "expired") && registrarConfig?.apiKey) {
-          void handleRegister(domains.indexOf(selected));
+          confirmRegister([selected]);
         } else if (!registrarConfig?.apiKey) {
           log("No registrar configured. Set REGISTRAR_PROVIDER and its credentials in .env", theme.warning);
         } else {
@@ -858,22 +873,15 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
         }
       }
 
-      // Bulk register tagged (two-step confirmation)
+      // Bulk register tagged
       else if (key === "a") {
         const tagged = domains.filter((d) => d.tagged && (d.status === "available" || d.status === "expired"));
         if (!registrarConfig?.apiKey) {
           log("No registrar configured", theme.warning);
         } else if (tagged.length === 0) {
           log("Tag domains with SPACE first, then a to bulk register", theme.warning);
-        } else if (!confirmBulkRegister) {
-          setConfirmBulkRegister(true);
-          log(`⚠ CONFIRM: Press a again to register ${tagged.length} domain(s) via ${registrarConfig.provider}`, theme.warning);
-          setTimeout(() => setConfirmBulkRegister(false), 5000);
         } else {
-          setConfirmBulkRegister(false);
-          log(`Bulk registering ${tagged.length} domains...`, theme.info);
-          const registerPromises = tagged.map((d) => handleRegister(domains.indexOf(d)));
-          void Promise.allSettled(registerPromises);
+          confirmRegister(tagged);
         }
       }
 
@@ -1043,16 +1051,38 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
 
   // ─── Register ───────────────────────────────────────────
 
-  const handleRegister = async (index: number) => {
-    if (!registrarConfig?.apiKey || index < 0) return;
-    const d = domains[index]!;
-    log(`Registering ${d.domain}...`, theme.info);
-    setDomains((prev: DomainEntry[]) => { const u = [...prev]; u[index] = { ...u[index]!, status: "registering" }; return u; });
-    const result = await registerDomain(d.domain, registrarConfig);
-    setDomains((prev: DomainEntry[]) => {
-      const u = [...prev]; u[index] = { ...u[index]!, status: result.success ? "registered" : "available", registration: result }; return u;
+  const askToConfirm = (lines: string[], buy: () => void) => {
+    pendingPurchase.current = buy;
+    setPurchasePrompt(lines);
+  };
+
+  const confirmRegister = (entries: DomainEntry[]) => {
+    if (!registrarConfig?.apiKey) return;
+    const priceOf = (d: DomainEntry) => d.registrarCheck?.price !== undefined
+      ? formatPrice(d.registrarCheck.price, d.registrarCheck.currency)
+      : "price unknown";
+    const shown = entries.slice(0, 15).map((d) => `  ${d.domain} — ${priceOf(d)}`);
+    if (entries.length > shown.length) shown.push(`  … and ${entries.length - shown.length} more`);
+    askToConfirm([
+      `Buy ${entries.length} domain${entries.length > 1 ? "s" : ""} via ${registrarLabel(registrarConfig)}?`,
+      "",
+      ...shown,
+    ], () => {
+      // The confirmed price is the limit: if it went up since, nothing is bought
+      for (const d of entries) void handleRegister(d.domain, d.registrarCheck?.price);
     });
-    log(result.success ? `★ REG'd ${d.domain}` : `FAIL ${result.error}`, result.success ? theme.secondary : theme.error);
+  };
+
+  const handleRegister = async (domain: string, maxPrice?: number) => {
+    if (!registrarConfig?.apiKey) return;
+    const update = (change: Partial<DomainEntry>) =>
+      setDomains((prev: DomainEntry[]) => prev.map((d) => (d.domain === domain ? { ...d, ...change } : d)));
+    const previousStatus = domains.find((d) => d.domain === domain)?.status ?? "available";
+    log(`Registering ${domain}...`, theme.info);
+    update({ status: "registering" });
+    const result = await registerDomain(domain, registrarConfig, { maxPrice });
+    update({ status: result.success ? "registered" : previousStatus, registration: result });
+    log(result.success ? `★ ${result.message}` : `FAIL ${domain}: ${result.error}`, result.success ? theme.secondary : theme.error);
   };
 
   // ─── Submit handler ─────────────────────────────────────
@@ -1286,7 +1316,15 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
 
       {/* ═══ BODY ═══ */}
       <box flexGrow={1} flexDirection="row" minHeight={0}>
-      {showMarket ? (
+      {purchasePrompt ? (
+        <box flexGrow={1} flexDirection="column" minHeight={0} paddingLeft={4} paddingTop={2}>
+          <text content="CONFIRM PURCHASE" fg={theme.warning} />
+          <text content="" />
+          {purchasePrompt.map((line, i) => (<text key={i} content={line} fg={theme.text} />))}
+          <text content="" />
+          <text content="y = buy    any other key = cancel" fg={theme.warning} />
+        </box>
+      ) : showMarket ? (
         <box flexGrow={1} flexDirection="column" paddingLeft={1} paddingRight={1} minHeight={0}>
           {/* Marketplace header */}
           <box flexDirection="row" gap={2} flexShrink={0} paddingLeft={1}>
@@ -1651,7 +1689,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
                 <text content="" />
                 <text content="DOMAIN ACTIONS (Enter to open menu)" fg={theme.primary} />
                 <text content="" />
-                <text content="  r             Register" fg={theme.textSecondary} />
+                <text content="  r             Register (asks first)" fg={theme.textSecondary} />
                 <text content="  z             Snipe" fg={theme.textSecondary} />
                 <text content="  p             Add to portfolio" fg={theme.textSecondary} />
                 <text content="  d             Suggest similar" fg={theme.textSecondary} />
@@ -1670,7 +1708,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
                 <text content="Session" fg={theme.secondary} />
                 <text content="  Ctrl+S        Save session" fg={theme.textSecondary} />
                 <text content="  Ctrl+L        Load session" fg={theme.textSecondary} />
-                <text content="  a             Bulk register tagged (2x confirm)" fg={theme.textSecondary} />
+                <text content="  a             Bulk register tagged (asks first)" fg={theme.textSecondary} />
                 <text content="" />
                 <text content="Marketplace (when open)" fg={theme.secondary} />
                 <text content="  / 1 2 3       Search / Browse / Mine / Offers" fg={theme.textSecondary} />

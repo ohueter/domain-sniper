@@ -120,7 +120,7 @@ Actively probes the target's servers. Only use it on domains you are allowed to 
 
 | Key | Action |
 |-----|--------|
-| `r` | Register domain |
+| `r` | Register domain (shows the price and asks first) |
 | `z` | Snipe (auto-register when it drops) |
 | `p` | Add to portfolio |
 | `d` | Suggest similar names |
