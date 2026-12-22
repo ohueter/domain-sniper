@@ -114,6 +114,7 @@ Actively probes the target's servers. Only use it on domains you are allowed to 
 | `s` | Cycle status filter |
 | `o` | Cycle sort |
 | `b` | Portfolio dashboard |
+| `t` | Snipe list, see below |
 | `?` | Help |
 | `q` | Quit |
 
@@ -131,6 +132,17 @@ Actively probes the target's servers. Only use it on domains you are allowed to 
 | `h` | View scan history |
 | `c` | Clear cache |
 | `Enter` | Rescan |
+
+**Snipe list** (`t`; opens first if you have active snipes):
+
+| Key | Action |
+|-----|--------|
+| `a` | Add a domain with a price limit |
+| `Enter` | Change the price limit |
+| `x` | Remove (asks first) |
+| `t` or `Esc` | Close |
+
+It shows when each domain was last checked and what came out, and warns you if the snipe engine does not seem to be running. Domains you scan with `/` are not kept when you quit, only those in the snipe list are.
 
 **Mouse:** Click domain list items, INTEL tabs, and footer buttons.
 
@@ -342,7 +354,7 @@ Put values with special characters such as `$` or `#` in single quotes in `.env`
 | Update | `git pull && docker compose up -d --build` |
 
 - The engine picks up new domains within 30 seconds. You can close the dashboard; the engine keeps running.
-- To add a domain in the dashboard, scan it and press `z`. It asks for a price limit; press `z` again to change it.
+- In the dashboard, `t` shows the snipe list, where you can add, change and remove domains. You can also scan a domain and press `z`.
 - For expired domains, the dashboard also offers to watch from its own window. Decline that on the server, where the engine already does it.
 - All data is in the Docker volume `data` (`~/.domain-sniper` in the container). It survives updates and `docker compose down`, but **not** `docker compose down -v`.
 - The list on the server is separate from the one on your own computer.

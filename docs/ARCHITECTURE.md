@@ -7,6 +7,7 @@ domain-sniper
 ├── src/core/      Business logic
 ├── src/proxy/     HTTP interceptor
 ├── src/app.tsx    TUI
+├── src/snipe-list.tsx  Snipe list screen of the TUI
 └── src/index.tsx  CLI
 ```
 

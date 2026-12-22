@@ -29,7 +29,8 @@ import { checkMarketplaces } from "./core/features/marketplace.js";
 import { describeFound, describeRegistered, notify, type Notification, type FoundDomain } from "./core/features/notify.js";
 import { generateSuggestions, generateScoredSuggestions } from "./core/features/domain-suggest.js";
 import { addToPortfolio } from "./core/features/portfolio.js";
-import { snipeDomain, getSnipeTargets } from "./core/features/snipe.js";
+import { cancelSnipe, snipeDomain, getSnipeList, getSnipeTargets, type SnipeTarget } from "./core/features/snipe.js";
+import { SnipeList, isActiveSnipe } from "./snipe-list.js";
 import { checkSocialMedia, getAvailablePlatforms } from "./core/features/social-check.js";
 import { detectTechStack } from "./core/features/tech-stack.js";
 import { checkBlacklists } from "./core/features/blacklist-check.js";
@@ -56,7 +57,27 @@ import { generateRenewalCalendar, estimateAnnualRenewalCost } from "./core/featu
 // ─── Types ────────────────────────────────────────────────
 
 type Mode = "idle" | "input" | "scanning" | "done" | "watching";
-type InputMode = "domain" | "file" | "expand" | "variations" | "export" | "load" | "suggest" | "snipe";
+type InputMode = "domain" | "file" | "expand" | "variations" | "export" | "load" | "suggest" | "snipe" | "snipe-add";
+
+/** The domain whose price limit is being asked for. */
+interface SnipePrompt {
+  domain: string;
+  currency?: string;
+  expiryDate?: string;
+  /** Expired, so it may drop soon */
+  expired?: boolean;
+  /** Typed in and never looked up */
+  unknown?: boolean;
+}
+
+/** A question that y answers with yes and any other key with no. */
+interface Confirmation {
+  title: string;
+  lines: string[];
+  /** What y does, in one word */
+  yes: string;
+  cancelled: string;
+}
 
 interface AppProps {
   initialDomains?: string[];
@@ -85,6 +106,13 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [showHelp, setShowHelp] = useState(false);
   const [showPortfolio, setShowPortfolio] = useState(false);
+  // Snipes are what goes on while the dashboard is closed, so show them first
+  const [showSnipes, setShowSnipes] = useState(() => {
+    if (initialDomains?.length || batchFile) return false;
+    try { return getSnipeTargets().length > 0; } catch { return false; }
+  });
+  const [selectedSnipeDomain, setSelectedSnipeDomain] = useState<string | null>(null);
+  const [, refresh] = useState(0);
   const [filter, setFilter] = useState<FilterConfig>({ ...DEFAULT_FILTER });
   const [logs, setLogs] = useState<{ id: number; time: string; msg: string; fg: string }[]>([
     { id: 0, time: ts(), msg: `domsniper v${version} — recon off (n toggles)`, fg: theme.textMuted },
@@ -108,12 +136,20 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
   const logIdRef = useRef(2);
   // Available and expired domains of the current scan, for the notification at its end
   const foundInScan = useRef<FoundDomain[]>([]);
-  // Purchase waiting for the user to press y, and the overlay describing it
-  const pendingPurchase = useRef<(() => void) | null>(null);
-  const snipePrompt = useRef<{ entry: DomainEntry; previousMode: Mode } | null>(null);
-  const [purchasePrompt, setPurchasePrompt] = useState<string[] | null>(null);
+  // What happens when the user presses y, and the overlay describing it
+  const pendingConfirmation = useRef<(() => void) | null>(null);
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const snipePrompt = useRef<SnipePrompt | null>(null);
+  const modeBeforePrompt = useRef<Mode>("done");
 
   useEffect(() => { domainsCountRef.current = domains.length; }, [domains.length]);
+
+  // The engine is another program and changes the list while it is on screen
+  useEffect(() => {
+    if (!showSnipes) return;
+    const timer = setInterval(() => refresh((n) => n + 1), 5000);
+    return () => clearInterval(timer);
+  }, [showSnipes]);
 
   // ─── Log ────────────────────────────────────────────────
 
@@ -371,6 +407,15 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
   }, [filteredDomains, showGroups]);
   const selected = filteredDomains[selectedIndex] || null;
 
+  // ─── Snipe list ─────────────────────────────────────────
+
+  const snipes = (() => {
+    if (!showSnipes) return [];
+    try { return getSnipeList(); } catch { return []; }
+  })();
+  // By name, because the order changes while the list is on screen
+  const selectedSnipe = snipes.find((s) => s.domain === selectedSnipeDomain) ?? snipes[0] ?? null;
+
   // ─── Keyboard ───────────────────────────────────────────
 
   useKeyboard((e) => {
@@ -380,13 +425,13 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
     if (ctrl && key === "c") { watcher?.stop(); renderer.destroy(); process.exit(0); }
     if (key === "q" && mode !== "input") { watcher?.stop(); renderer.destroy(); process.exit(0); }
 
-    // ── Purchase confirmation: y buys, any other key cancels ──
-    const buy = pendingPurchase.current;
-    if (buy) {
-      pendingPurchase.current = null;
-      setPurchasePrompt(null);
-      if (key === "y") buy();
-      else log("Cancelled — nothing bought", theme.textMuted);
+    // ── Confirmation: y means yes, any other key cancels ──
+    const confirmed = pendingConfirmation.current;
+    if (confirmed) {
+      pendingConfirmation.current = null;
+      setConfirmation(null);
+      if (key === "y") confirmed();
+      else log(confirmation?.cancelled ?? "Cancelled", theme.textMuted);
       return;
     }
 
@@ -394,6 +439,35 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
     if (key === "?" && mode !== "input") { setShowHelp((v) => !v); return; }
     if (showHelp && key === "escape") { setShowHelp(false); return; }
     if (showHelp) return; // Consume all keys while help is shown
+
+    // ── Snipe list ──
+    if (key === "t" && mode !== "input" && !showActionMenu) {
+      setShowSnipes((v) => !v);
+      setShowPortfolio(false);
+      setShowHistory(false);
+      return;
+    }
+    if (showSnipes && mode !== "input") {
+      const move = (by: number) => {
+        const index = selectedSnipe ? snipes.indexOf(selectedSnipe) : 0;
+        setSelectedSnipeDomain(snipes[Math.max(0, Math.min(snipes.length - 1, index + by))]?.domain ?? null);
+      };
+      if (key === "up" || key === "k") move(-1);
+      else if (key === "down" || key === "j") move(1);
+      else if (key === "pageup") move(-10);
+      else if (key === "pagedown") move(10);
+      else if (key === "a") {
+        if (processingRef.current) log("Wait for the scan to finish, then press a again", theme.textMuted);
+        else openPrompt("snipe-add");
+      }
+      else if (key === "return" && selectedSnipe) changeSnipe(selectedSnipe);
+      else if ((key === "x" || key === "delete") && selectedSnipe) confirmRemoveSnipe(selectedSnipe);
+      else if (key === "escape") setShowSnipes(false);
+      // These belong to the rest of the dashboard, so go back to it
+      const leaves = key === "b" || ((key === "/" || key === "i") && mode !== "scanning");
+      if (!leaves) return;
+      setShowSnipes(false);
+    }
 
     // ── History panel ──
     if (showHistory && selected) {
@@ -604,9 +678,9 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
 
     // ── Input mode ──
     if (mode === "input") {
-      if (key === "escape" && inputMode === "snipe") {
+      if (key === "escape" && (inputMode === "snipe" || inputMode === "snipe-add")) {
         log("Cancelled — snipe list not changed", theme.textMuted);
-        closeSnipePrompt();
+        closePrompt();
         return;
       }
       if (key === "escape") { setMode(domains.length > 0 ? "done" : "idle"); return; }
@@ -845,9 +919,9 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
 
   // ─── Register ───────────────────────────────────────────
 
-  const askToConfirm = (lines: string[], buy: () => void) => {
-    pendingPurchase.current = buy;
-    setPurchasePrompt(lines);
+  const askToConfirm = (lines: string[], onYes: () => void, texts: Partial<Confirmation> = {}) => {
+    pendingConfirmation.current = onYes;
+    setConfirmation({ title: "CONFIRM PURCHASE", yes: "buy", cancelled: "Cancelled — nothing bought", ...texts, lines });
   };
 
   const confirmRegister = (entries: DomainEntry[]) => {
@@ -894,23 +968,67 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
     } else if (processingRef.current) {
       log("Wait for the scan to finish, then press z again", theme.textMuted);
     } else {
-      const current = getSnipeTargets().find((t) => t.domain === entry.domain);
-      if (current) log(`${entry.domain} is already on the snipe list — change its price limit, or Esc to keep it`, theme.textMuted);
-      snipePrompt.current = { entry, previousMode: mode };
-      setInputMode("snipe");
-      setInputValue(current?.maxPrice ? String(current.maxPrice) : "");
-      setMode("input");
+      askForMaxPrice({
+        domain: entry.domain,
+        currency: entry.registrarCheck?.currency,
+        expiryDate: entry.whois?.expiryDate || undefined,
+        expired: entry.status === "expired",
+      });
     }
   };
 
-  const closeSnipePrompt = () => {
-    setMode(snipePrompt.current?.previousMode ?? "done");
+  const openPrompt = (type: "snipe" | "snipe-add", value = "") => {
+    if (mode !== "input") modeBeforePrompt.current = mode;
+    setInputMode(type);
+    setInputValue(value);
+    setMode("input");
+  };
+
+  const closePrompt = () => {
+    setMode(modeBeforePrompt.current);
     snipePrompt.current = null;
   };
 
+  const askForMaxPrice = (prompt: SnipePrompt) => {
+    const current = getSnipeTargets().find((t) => t.domain === prompt.domain);
+    if (current) log(`${prompt.domain} is already on the snipe list — change its price limit, or Esc to keep it`, theme.textMuted);
+    // It was looked up when it was added
+    snipePrompt.current = current ? { ...prompt, unknown: false } : prompt;
+    openPrompt("snipe", current?.maxPrice ? String(current.maxPrice) : "");
+  };
+
+  /** The domain typed in the snipe list */
+  const submitNewSnipe = (value: string) => {
+    const [domain, ...more] = sanitizeDomainList(value.split(/[\s,]+/));
+    if (!domain) log("That is not a domain — try again, or Esc to cancel", theme.error);
+    else if (more.length > 0) log("One domain at a time, because each has its own price limit", theme.error);
+    else askForMaxPrice({ domain, unknown: true });
+  };
+
+  const changeSnipe = (snipe: SnipeTarget) => {
+    if (snipe.status === "registered") log(`${snipe.domain} has already been bought`, theme.textMuted);
+    else if (processingRef.current) log("Wait for the scan to finish, then press Enter again", theme.textMuted);
+    else askForMaxPrice({ domain: snipe.domain });
+  };
+
+  const confirmRemoveSnipe = (snipe: SnipeTarget) => {
+    const active = isActiveSnipe(snipe);
+    askToConfirm([
+      `Remove ${snipe.domain} from the snipe list?`,
+      "",
+      active ? "  It is no longer watched, and not bought when it becomes free." : "  This only clears the entry. Nothing changes at the registrar.",
+      ...(snipe.status === "registering" ? ["  The engine is trying to buy it right now. An order that is already on its way still counts."] : []),
+    ], () => {
+      const index = snipes.indexOf(snipe);
+      setSelectedSnipeDomain((snipes[index + 1] ?? snipes[index - 1])?.domain ?? null);
+      cancelSnipe(snipe.domain);
+      log(`Removed ${snipe.domain} from the snipe list`, theme.info);
+    }, { title: "REMOVE FROM SNIPE LIST", yes: "remove", cancelled: "Cancelled — snipe list not changed" });
+  };
+
   const submitSnipe = (value: string) => {
-    const entry = snipePrompt.current?.entry;
-    if (!entry) return;
+    const prompt = snipePrompt.current;
+    if (!prompt) return;
     let maxPrice: number | null = null;
     try {
       if (value) maxPrice = parseMaxPrice(value);
@@ -918,15 +1036,32 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
       log(`${err instanceof Error ? err.message : "Invalid price"} — try again, or Esc to cancel`, theme.error);
       return;
     }
-    const { domain } = entry;
-    const limit = maxPrice === null ? "without a price limit" : `for up to ${formatPrice(maxPrice, entry.registrarCheck?.currency)}`;
-    snipeDomain(domain, { expiryDate: entry.whois?.expiryDate || undefined, maxPrice });
-    log(`Sniping ${domain} ${limit}`, theme.warning);
-    log(`The snipe engine buys it. If it is not running: domain-sniper snipe run`, theme.textDisabled);
-    closeSnipePrompt();
+    const { domain, currency } = prompt;
+    const limit = maxPrice === null ? "without a price limit" : `for up to ${currency ? formatPrice(maxPrice, currency) : maxPrice.toFixed(2)}`;
+    const save = (expiryDate?: string) => {
+      snipeDomain(domain, { expiryDate, maxPrice });
+      setSelectedSnipeDomain(domain);
+      log(`Sniping ${domain} ${limit}`, theme.warning);
+      if (!showSnipes) log("The snipe engine buys it. Press t for the snipe list", theme.textDisabled);
+    };
+    closePrompt();
+
+    if (prompt.unknown) {
+      log(`Looking up ${domain}...`, theme.info);
+      void whoisLookup(domain).then((whois) => {
+        if (whois.available && !whois.error) {
+          log(`${domain} is free right now, so it was not added. Press / to scan it and r to buy it`, theme.primary);
+          return;
+        }
+        if (whois.error) log(`${domain} could not be looked up (${whois.error}). The engine keeps trying`, theme.warning);
+        save(whois.expiryDate ?? undefined);
+      }).catch((err: unknown) => log(`${domain} was not added: ${err instanceof Error ? err.message : "unknown error"}`, theme.error));
+      return;
+    }
+    save(prompt.expiryDate);
 
     // An expired domain can drop soon. Drop catch watches it from here, without the engine.
-    if (entry.status !== "expired" || !registrarConfig?.apiKey) return;
+    if (!prompt.expired || !registrarConfig?.apiKey) return;
     askToConfirm([
       `Also watch ${domain} from this window, if the snipe engine is not running?`,
       "",
@@ -955,6 +1090,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
     const v = value.trim();
     if (inputMode === "snipe") { submitSnipe(v); return; }
     if (!v) return;
+    if (inputMode === "snipe-add") { submitNewSnipe(v); return; }
 
     if (inputMode === "file") {
       try {
@@ -1072,8 +1208,8 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
   const dLine = (w: number) => "═".repeat(Math.max(1, w - 2));
   const logPanelH = Math.max(4, Math.floor((height - 5) * 0.28));
 
-  const inputLabel = inputMode === "snipe" ? `MAX PRICE FOR ${snipePrompt.current?.entry.domain ?? ""}` : inputMode === "suggest" ? "SUGGEST" : inputMode === "file" ? "FILE" : inputMode === "expand" ? "EXPAND" : inputMode === "export" ? "EXPORT" : inputMode === "load" ? "LOAD" : "SCAN";
-  const inputPlaceholder = inputMode === "snipe" ? "e.g. 50 (empty: no limit, Esc: cancel)" : inputMode === "suggest" ? "Enter a keyword (e.g., startup, cloud)" : inputMode === "file" ? "/path/to/domains.txt" : inputMode === "expand" ? "coolstartup" : inputMode === "export" ? "results.csv or results.json" : inputMode === "load" ? "session-id or path" : "domains or /path/to/file";
+  const inputLabel = inputMode === "snipe" ? `MAX PRICE FOR ${snipePrompt.current?.domain ?? ""}` : inputMode === "snipe-add" ? "ADD TO SNIPE LIST" : inputMode === "suggest" ? "SUGGEST" : inputMode === "file" ? "FILE" : inputMode === "expand" ? "EXPAND" : inputMode === "export" ? "EXPORT" : inputMode === "load" ? "LOAD" : "SCAN";
+  const inputPlaceholder = inputMode === "snipe" ? "e.g. 50 (empty: no limit, Esc: cancel)" : inputMode === "snipe-add" ? "example.com" : inputMode === "suggest" ? "Enter a keyword (e.g., startup, cloud)" : inputMode === "file" ? "/path/to/domains.txt" : inputMode === "expand" ? "coolstartup" : inputMode === "export" ? "results.csv or results.json" : inputMode === "load" ? "session-id or path" : "domains or /path/to/file";
 
   // ─── Render ─────────────────────────────────────────────
 
@@ -1132,14 +1268,16 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
 
       {/* ═══ BODY ═══ */}
       <box flexGrow={1} flexDirection="row" minHeight={0}>
-      {purchasePrompt ? (
+      {confirmation ? (
         <box flexGrow={1} flexDirection="column" minHeight={0} paddingLeft={4} paddingTop={2}>
-          <text content="CONFIRM PURCHASE" fg={theme.warning} />
+          <text content={confirmation.title} fg={theme.warning} />
           <text content="" />
-          {purchasePrompt.map((line, i) => (<text key={i} content={line} fg={theme.text} />))}
+          {confirmation.lines.map((line, i) => (<text key={i} content={line} fg={theme.text} />))}
           <text content="" />
-          <text content="y = buy    any other key = cancel" fg={theme.warning} />
+          <text content={`y = ${confirmation.yes}    any other key = cancel`} fg={theme.warning} />
         </box>
+      ) : showSnipes && !showHelp ? (
+        <SnipeList snipes={snipes} selected={selectedSnipe} onSelect={setSelectedSnipeDomain} logs={logs} width={width} height={height} />
       ) : showPortfolio ? (
         <box flexGrow={1} flexDirection="column" paddingLeft={2} paddingRight={2} minHeight={0}>
           <scrollbox flexGrow={1} minHeight={0} scrollbarOptions={{ visible: true }}>
@@ -1392,6 +1530,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
                 <text content="  Tab           Cycle intel tabs" fg={theme.textSecondary} />
                 <text content="  n             Toggle recon mode" fg={theme.textSecondary} />
                 <text content="  b             Portfolio dashboard" fg={theme.textSecondary} />
+                <text content="  t             Snipe list: see, add, change and remove" fg={theme.textSecondary} />
                 <text content="  s             Cycle status filter" fg={theme.textSecondary} />
                 <text content="  o             Cycle sort" fg={theme.textSecondary} />
                 <text content="  g             Toggle group view" fg={theme.textSecondary} />
@@ -2216,6 +2355,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
                       <box flexDirection="row" gap={1}><box backgroundColor={theme.primaryDim}><text content=" ? " fg={theme.primary} /></box><text content="help" fg={theme.textSecondary} /></box>
                     </box>
                     <box flexDirection="row" justifyContent="center" gap={3}>
+                      <box flexDirection="row" gap={1}><box backgroundColor={theme.warningDim}><text content=" t " fg={theme.warning} /></box><text content="snipes" fg={theme.textSecondary} /></box>
                       <box flexDirection="row" gap={1}><box backgroundColor={theme.secondaryDim}><text content=" b " fg={theme.secondary} /></box><text content="portfolio" fg={theme.textSecondary} /></box>
                       <box flexDirection="row" gap={1}><box backgroundColor={theme.accentDim}><text content=" n " fg={theme.accent} /></box><text content="recon" fg={theme.textSecondary} /></box>
                       <box flexDirection="row" gap={1}><box backgroundColor={theme.errorDim}><text content=" q " fg={theme.error} /></box><text content="quit" fg={theme.textSecondary} /></box>
@@ -2242,6 +2382,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
         <box flexShrink={0} flexDirection="row" paddingLeft={1} paddingRight={1} backgroundColor={theme.backgroundPanel} gap={1}>
           <box backgroundColor={theme.info}><text content={` ${inputLabel} `} fg={theme.background} /></box>
           <input
+            key={inputLabel} // a new field for every question, or the last answer can stay in it
             focused value={inputValue}
             placeholder={inputPlaceholder}
             placeholderColor={theme.textPlaceholder} cursorColor={theme.primary}
@@ -2274,6 +2415,12 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
             ) : showPortfolio ? (
               <>
                 <box backgroundColor={theme.textDisabled}><text content=" b " fg={theme.background} /></box><text content="close" fg={theme.textMuted} />
+              </>
+            ) : showSnipes && !showHelp && !confirmation && mode !== "input" ? (
+              <>
+                {([[" a ", "add"], [" ⏎ ", "price limit"], [" x ", "remove"], [" / ", "scan"], [" t ", "close"], [" q ", "quit"]] as const).map(([keys, action]) => (
+                  <box key={keys} flexDirection="row" gap={1}><box backgroundColor={theme.primaryDim}><text content={keys} fg={theme.primary} /></box><text content={action} fg={theme.textMuted} /></box>
+                ))}
               </>
             ) : mode === "input" ? (
               <>
