@@ -296,23 +296,36 @@ interface InwxContacts {
  * The docs call admin, tech and billing optional, but some TLDs (.com, for example) are
  * rejected without them. Uses the account defaults, or the owner where none is set.
  */
-async function getContacts(client: InwxClient, config: RegistrarConfig): Promise<InwxContacts> {
+function getContacts(account: Record<string, unknown>, config: RegistrarConfig): InwxContacts {
   const isContactId = (id: number) => Number.isInteger(id) && id > 0;
   if (config.registrantId !== undefined && !isContactId(config.registrantId)) {
     throw new Error("INWX_REGISTRANT_ID must be a numeric contact ID");
   }
-  const { resData } = await client.call("account.info");
-  const registrant = config.registrantId ?? Number(resData.defaultRegistrant);
+  const registrant = config.registrantId ?? Number(account.defaultRegistrant);
   if (!isContactId(registrant)) {
     throw new Error("No domain owner: set INWX_REGISTRANT_ID or a default registrant in your INWX account");
   }
   const orOwner = (value: unknown) => (isContactId(Number(value)) ? Number(value) : registrant);
   return {
     registrant,
-    admin: orOwner(resData.defaultAdmin),
-    tech: orOwner(resData.defaultTech),
-    billing: orOwner(resData.defaultBilling),
+    admin: orOwner(account.defaultAdmin),
+    tech: orOwner(account.defaultTech),
+    billing: orOwner(account.defaultBilling),
   };
+}
+
+/**
+ * The default nameservers of the account. Some TLDs (.de, for example) cannot be registered
+ * without nameservers. If they cannot be looked up, INWX decides whether it needs them.
+ */
+async function getNameservers(client: InwxClient, account: Record<string, unknown>): Promise<string[] | undefined> {
+  if (!account.defaultNsset) return undefined;
+  try {
+    const { resData } = await client.call("nameserverset.info", { id: account.defaultNsset });
+    return Array.isArray(resData.ns) && resData.ns.length > 0 ? resData.ns.map(String) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function inwxRegister(
@@ -329,13 +342,16 @@ export async function inwxRegister(
       throw new Error(`INWX_RENEWAL_MODE must be one of ${INWX_RENEWAL_MODES.join(", ")}`);
     }
     const client = getClient(config);
-    const contacts = await getContacts(client, config);
+    const { resData: account } = await client.call("account.info");
+    const contacts = getContacts(account, config);
+    const ns = await getNameservers(client, account);
 
     submitted = true;
     // No period: INWX then uses the default for the TLD, which is also what the price is for
     const { code, resData } = await client.call("domain.create", {
       domain,
       ...contacts,
+      ...(ns ? { ns } : {}),
       renewalMode,
       ...(options.agreedPrice !== undefined ? { agreedPrice: options.agreedPrice } : {}),
     }, CREATE_TIMEOUT_MS);

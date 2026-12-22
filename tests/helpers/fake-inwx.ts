@@ -24,7 +24,8 @@ export function installFakeInwx(price = { regPrice: 10, regPriceWithVat: 11.9, p
   const ok = (resData?: unknown) => ({ code: 1000, msg: "Command completed successfully", resData });
 
   const defaults: FakeInwx["on"] = {
-    "account.info": () => ok({ defaultRegistrant: 4711, defaultAdmin: 4712, defaultTech: 1, defaultBilling: 1 }),
+    "account.info": () => ok({ defaultRegistrant: 4711, defaultAdmin: 4712, defaultTech: 1, defaultBilling: 1, defaultNsset: 1 }),
+    "nameserverset.info": () => ok({ id: 1, ns: ["ns.example.net", "ns2.example.net"] }),
     "account.unlock": () => ok(),
     "account.logout": () => ({ code: 1500, msg: "Command completed successfully; ending session" }),
     "domain.check": (c) => ok({ domain: [{ domain: c.params.domain[0], avail: 1, status: "free" }] }),

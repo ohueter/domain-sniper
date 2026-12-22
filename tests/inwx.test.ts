@@ -142,6 +142,17 @@ describe("registration", () => {
     expect(created()).toMatchObject({ registrant: 5, renewalMode: "AUTOEXPIRE" });
   });
 
+  test("sends the default nameservers of the account, which .de and others require", async () => {
+    await registerDomain("a.de", config);
+    expect(created()).toMatchObject({ ns: ["ns.example.net", "ns2.example.net"] });
+  });
+
+  test("still tries to register when there are no default nameservers", async () => {
+    api.on["nameserverset.info"] = () => ({ code: 2303, msg: "Object does not exist" });
+    expect((await registerDomain("a.com", config)).success).toBe(true);
+    expect(created()).not.toHaveProperty("ns");
+  });
+
   test("uses the owner for contacts the account has no default for", async () => {
     api.on["account.info"] = () => ({ code: 1000, resData: { defaultRegistrant: 4711 } });
     await registerDomain("a.com", config);

@@ -29,8 +29,9 @@ describe.skipIf(!config)("INWX sandbox", () => {
     expect(await registerDomain(domain, config!, { maxPrice: 0.01 })).toMatchObject({ success: false, priceBlocked: true });
   }, 60_000);
 
-  test("registers the domain", async () => {
-    const result = await registerDomain(domain, config!, { maxPrice: 1000 });
+  // .de needs nameservers, .com does not
+  test.each([domain, domain.replace(/\.com$/, ".de")])("registers %s", async (name) => {
+    const result = await registerDomain(name, config!, { maxPrice: 1000 });
     expect(result.error).toBeUndefined();
     expect(result.success).toBe(true);
   }, 120_000);
