@@ -1,6 +1,7 @@
 import { execFile } from "child_process";
 import { promisify } from "util";
 import { assertValidDomain, isValidDomain } from "./validate.js";
+import { rdapLookup } from "./features/rdap.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -18,13 +19,8 @@ export interface WhoisResult {
   error: string | null;
 }
 
-/**
- * Parse a WHOIS response to extract domain info
- */
-function parseWhoisResponse(domain: string, raw: string): WhoisResult {
-  const lines = raw.split("\n").map((l) => l.trim());
-
-  const result: WhoisResult = {
+function emptyResult(domain: string): WhoisResult {
+  return {
     domain,
     available: false,
     expired: false,
@@ -34,9 +30,30 @@ function parseWhoisResponse(domain: string, raw: string): WhoisResult {
     updatedDate: null,
     status: [],
     nameServers: [],
-    rawText: raw,
+    rawText: "",
     error: null,
   };
+}
+
+/**
+ * The whois command of macOS and BSD first prints what IANA knows about the TLD, and then the
+ * answer of the registry below a line such as "# whois.nic.io". Returns only that answer, or
+ * an empty string if there is none: the TLD's own data says nothing about the domain.
+ */
+export function registryAnswer(raw: string): string {
+  if (!raw.includes("IANA WHOIS server")) return raw.trim();
+  const header = raw.match(/^# [\w-]+(\.[\w-]+)+\s*$/m);
+  return header ? raw.slice(header.index! + header[0].length).trim() : "";
+}
+
+/**
+ * Parse a WHOIS response to extract domain info
+ */
+export function parseWhoisResponse(domain: string, raw: string): WhoisResult {
+  const answer = registryAnswer(raw);
+  const lines = answer.split("\n").map((l) => l.trim());
+
+  const result: WhoisResult = { ...emptyResult(domain), rawText: raw };
 
   // Check for "not found" / available indicators
   const notFoundPatterns = [
@@ -50,9 +67,10 @@ function parseWhoisResponse(domain: string, raw: string): WhoisResult {
     "status: free",
     "status: available",
     "is available for registration",
+    `${domain.toLowerCase()} is free`, // .nl
   ];
 
-  const lowerRaw = raw.toLowerCase();
+  const lowerRaw = answer.toLowerCase().replace(/[ \t]+/g, " ");
   for (const pattern of notFoundPatterns) {
     if (lowerRaw.includes(pattern)) {
       result.available = true;
@@ -118,17 +136,14 @@ function parseWhoisResponse(domain: string, raw: string): WhoisResult {
     }
   }
 
-  // Check if domain is expired
+  result.expired = isExpired(result);
+  return result;
+}
+
+function isExpired(result: Pick<WhoisResult, "expiryDate" | "status">): boolean {
   if (result.expiryDate) {
-    try {
-      const expiry = new Date(result.expiryDate);
-      const now = new Date();
-      if (expiry < now) {
-        result.expired = true;
-      }
-    } catch {
-      // Could not parse date
-    }
+    // Comparisons with an invalid date are false
+    if (new Date(result.expiryDate) < new Date()) return true;
   }
 
   // Check status for expiration indicators
@@ -138,54 +153,90 @@ function parseWhoisResponse(domain: string, raw: string): WhoisResult {
     "expired",
     "autorenewperiod",
   ];
-  for (const s of result.status) {
-    const lowerStatus = s.toLowerCase();
-    for (const es of expiredStatuses) {
-      if (lowerStatus.includes(es)) {
-        result.expired = true;
-        break;
-      }
-    }
-  }
-
-  return result;
+  // WHOIS writes "pendingDelete", RDAP "pending delete"
+  return result.status.some((s) => {
+    const status = s.toLowerCase().replace(/\s/g, "");
+    return expiredStatuses.some((es) => status.includes(es));
+  });
 }
 
+/** Whether the parsed answer says anything about the domain. */
+function isConclusive(r: WhoisResult): boolean {
+  return r.available || !!r.registrar || !!r.expiryDate || !!r.createdDate || r.status.length > 0 || r.nameServers.length > 0;
+}
+
+const REFUSED = /not permitted|limit (was |is |has been )?exceeded|quota|too many (requests|queries)|try again later|access denied/i;
+
+const WHOIS_RETRY_MS = 10 * 60_000;
+/** TLDs whose whois server did not answer, and when to try it again. Failing takes up to 20 seconds. */
+const whoisDownUntil = new Map<string, number>();
+
 /**
- * Perform a WHOIS lookup for a domain
+ * Look up a domain with whois, or with its successor RDAP if whois gives no usable answer:
+ * some registries have turned whois off, refuse requests, or are down.
  */
 export async function whoisLookup(domain: string): Promise<WhoisResult> {
   assertValidDomain(domain);
+  const tld = domain.split(".").pop()!.toLowerCase();
+
+  const isDown = (whoisDownUntil.get(tld) ?? 0) > Date.now();
+  if (isDown) {
+    const rdap = await lookupWithRdap(domain);
+    if (!rdap.error) return rdap;
+  }
+
+  const whois = await runWhois(domain);
+  if (!whois.error && isConclusive(whois)) {
+    whoisDownUntil.delete(tld);
+    return whois;
+  }
+  if (!whois.error && REFUSED.test(registryAnswer(whois.rawText))) whois.error = "WHOIS server refused the request";
+  if (whois.error) whoisDownUntil.set(tld, Date.now() + WHOIS_RETRY_MS);
+  if (isDown) return whois; // RDAP was already tried
+
+  const rdap = await lookupWithRdap(domain);
+  if (!rdap.error) return rdap;
+  // An answer in an unknown format, without RDAP to check it: most likely the domain is taken
+  return whois.error ? { ...whois, error: `${whois.error}; RDAP: ${rdap.error}` } : whois;
+}
+
+async function lookupWithRdap(domain: string): Promise<WhoisResult> {
+  const rdap = await rdapLookup(domain);
+  const result: WhoisResult = {
+    ...emptyResult(domain),
+    available: rdap.available,
+    expiryDate: rdap.expiryDate,
+    registrar: rdap.registrar,
+    createdDate: rdap.createdDate,
+    updatedDate: rdap.updatedDate,
+    status: rdap.status,
+    nameServers: rdap.nameServers,
+    error: rdap.error,
+  };
+  result.expired = isExpired(result);
+  return result;
+}
+
+async function runWhois(domain: string): Promise<WhoisResult> {
   try {
     const { stdout, stderr } = await execFileAsync("whois", [domain], {
       timeout: 20000,
     });
 
-    const raw = stdout || stderr || "";
-    return parseWhoisResponse(domain, raw);
+    return parseOrFail(domain, stdout || stderr || "");
   } catch (err: unknown) {
     // whois command may return non-zero but still have useful output
     const execErr = err as { stdout?: string; stderr?: string; message?: string };
-    if (execErr.stdout) {
-      return parseWhoisResponse(domain, execErr.stdout);
-    }
-    if (execErr.stderr) {
-      return parseWhoisResponse(domain, execErr.stderr);
-    }
-    return {
-      domain,
-      available: false,
-      expired: false,
-      expiryDate: null,
-      registrar: null,
-      createdDate: null,
-      updatedDate: null,
-      status: [],
-      nameServers: [],
-      rawText: "",
-      error: execErr.message || "WHOIS lookup failed",
-    };
+    // Error messages of the command itself ("Operation timed out") are not an answer
+    if (execErr.stdout) return parseOrFail(domain, execErr.stdout);
+    const reason = execErr.stderr?.trim().split("\n")[0];
+    return { ...emptyResult(domain), error: reason || "WHOIS server did not answer" };
   }
+}
+
+function parseOrFail(domain: string, raw: string): WhoisResult {
+  if (!registryAnswer(raw)) return { ...emptyResult(domain), rawText: raw, error: "WHOIS server did not answer" };
+  return parseWhoisResponse(domain, raw);
 }
 
 /**
@@ -208,6 +259,8 @@ export async function verifyAvailability(
   } else if (whois.expired) {
     availableCount += 0.5;
     checks.push("⚠ WHOIS: Domain expired (may be in grace period)");
+  } else if (whois.error) {
+    checks.push(`⚠ WHOIS: Lookup failed (${whois.error})`);
   } else {
     checks.push("✗ WHOIS: Domain is registered");
   }

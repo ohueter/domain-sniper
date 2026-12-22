@@ -28,22 +28,42 @@ interface RdapResponse {
   errorCode?: number;
 }
 
+// Run by the registry, but missing in the official list
+const UNLISTED_RDAP_SERVERS: Record<string, string> = {
+  ch: "https://rdap.nic.ch/",
+  li: "https://rdap.nic.ch/",
+  sh: "https://rdap.identitydigital.services/rdap/",
+};
+
+type RdapServices = [string[], string[]][];
+let rdapServices: Promise<RdapServices> | null = null;
+
+/** The official list of RDAP servers. Loaded once, because lookups can run every 30 seconds. */
+function getRdapServices(): Promise<RdapServices> {
+  rdapServices ??= (async () => {
+    const resp = await fetch("https://data.iana.org/rdap/dns.json", { signal: AbortSignal.timeout(5000) });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    return ((await resp.json()) as { services: RdapServices }).services;
+  })().catch((err: unknown) => {
+    rdapServices = null; // try again next time
+    throw err;
+  });
+  return rdapServices;
+}
+
 // RDAP bootstrap: resolve TLD to the correct RDAP server
 async function getRdapUrl(domain: string): Promise<string | null> {
+  const tld = domain.split(".").pop()?.toLowerCase() || "";
+  const unlisted = UNLISTED_RDAP_SERVERS[tld] ?? null;
   try {
-    const resp = await fetch("https://data.iana.org/rdap/dns.json", {
-      signal: AbortSignal.timeout(5000),
-    });
-    const data = await resp.json() as { services: [string[], string[]][] };
-    const tld = domain.split(".").pop()?.toLowerCase() || "";
-    for (const [tlds, urls] of data.services) {
+    for (const [tlds, urls] of await getRdapServices()) {
       if (tlds.some((t) => t.toLowerCase() === tld)) {
         return urls[0] || null;
       }
     }
-    return null;
+    return unlisted;
   } catch {
-    return null;
+    return unlisted;
   }
 }
 
