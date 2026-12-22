@@ -38,11 +38,19 @@ const PHASE_INTERVALS: Record<SnipePhase, number> = {
   aggressive: 30000,    // 30 seconds — domain in pending delete, sniping
 };
 
+/** "Taken" this often in a row means that a domain will not drop after all. One such answer can be a mistake. */
+const TAKEN_BEFORE_SLOWDOWN = 3;
+
 export class SnipeEngine {
   private config: SnipeConfig;
   private timer: ReturnType<typeof setInterval> | null = null;
   private _running = false;
+  private stopping = false;
+  private ticking = false;
+  private order: Promise<void> | null = null; // the one in progress
   private lookupFailures = new Map<string, number>(); // in a row, by domain
+  private takenAnswers = new Map<string, number>(); // in a row, by domain that was about to drop
+  private refusedOrders = new Set<string>(); // domains whose refused order was reported
 
   constructor(config: SnipeConfig) {
     this.config = config;
@@ -53,22 +61,26 @@ export class SnipeEngine {
   async start(): Promise<void> {
     if (this._running) return;
     this._running = true;
+    this.stopping = false;
 
     this.emit("engine", "watching", "hourly", "Snipe engine started");
 
-    // Run immediately
-    await this.tick();
-
     // Main loop — check every 30s, but only act on domains whose interval has elapsed
     this.timer = setInterval(() => { void this.tick(); }, 30000);
+
+    // Run immediately
+    await this.tick();
   }
 
-  stop(): void {
+  /** Starts nothing new. Resolves when an order in progress is finished, so that its result is saved. */
+  async stop(): Promise<void> {
     this._running = false;
+    this.stopping = true;
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
     }
+    await this.order;
   }
 
   private emit(domain: string, status: SnipeStatus, phase: SnipePhase, message: string) {
@@ -76,10 +88,22 @@ export class SnipeEngine {
   }
 
   private async tick(): Promise<void> {
-    if (!this._running) return;
-    const snipes = getActiveSnipes();
+    // With many domains a round takes longer than 30s. A second one could order a domain twice.
+    if (!this._running || this.ticking) return;
+    this.ticking = true;
+    try {
+      await this.checkDueDomains();
+    } catch (err: unknown) {
+      // For example a locked database. The next round tries again.
+      this.emit("engine", "watching", "hourly", `⚠ Check failed: ${err instanceof Error ? err.message : "unknown error"}`);
+    } finally {
+      this.ticking = false;
+    }
+  }
 
-    for (const snipe of snipes) {
+  private async checkDueDomains(): Promise<void> {
+    for (const snipe of getActiveSnipes()) {
+      if (!this._running) return;
       // Check if enough time has elapsed since last check
       const interval = PHASE_INTERVALS[snipe.phase as SnipePhase] || PHASE_INTERVALS.hourly;
       if (snipe.last_checked) {
@@ -116,13 +140,20 @@ export class SnipeEngine {
         return;
       }
       this.lookupFailures.delete(domain);
+      if (whois.available || whois.expired) this.takenAnswers.delete(domain);
 
       if (whois.available) {
+        if (this.stopping) return;
         // DOMAIN IS AVAILABLE — attempt registration!
         this.emit(domain, "registering", "aggressive", `${domain} is AVAILABLE — registering!`);
         updateSnipeStatus(domain, "registering", "aggressive");
 
-        await this.attemptRegistration(domain, snipe);
+        this.order = this.attemptRegistration(domain, snipe);
+        try {
+          await this.order;
+        } finally {
+          this.order = null;
+        }
         return;
       }
 
@@ -155,6 +186,20 @@ export class SnipeEngine {
       } else {
         // Still registered and active
         updateSnipeCheck(domain, "taken");
+
+        if (snipe.phase !== "hourly") {
+          const answers = (this.takenAnswers.get(domain) ?? 0) + 1;
+          this.takenAnswers.set(domain, answers);
+          if (answers >= TAKEN_BEFORE_SLOWDOWN) {
+            this.takenAnswers.delete(domain);
+            this.refusedOrders.delete(domain);
+            updateSnipeStatus(domain, "watching", "hourly");
+            const message = `${domain} is registered again: it was renewed, or somebody else got it. Back to checking every hour.`;
+            this.emit(domain, "watching", "hourly", message);
+            await this.notify(domain, "taken", message);
+          }
+          return;
+        }
 
         // Check if expiry date is approaching
         if (whois.expiryDate) {
@@ -202,6 +247,10 @@ export class SnipeEngine {
         // Registration failed — keep trying
         updateSnipeCheck(domain, `reg-failed: ${result.error}`);
         this.emit(domain, "dropping", "aggressive", `Registration attempt failed: ${result.error} — retrying...`);
+        if (!this.refusedOrders.has(domain)) {
+          this.refusedOrders.add(domain);
+          await this.notify(domain, "failed", `${domain} is available, but could not be registered. Trying again every 30 seconds. Reason: ${result.error}`);
+        }
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Registration error";

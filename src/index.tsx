@@ -1216,15 +1216,13 @@ snipeCmd
     const registrar = loadConfigFromEnv();
     const targets = getSnipeTargets();
 
-    if (targets.length === 0) {
-      console.error("No snipe targets. Add one first: domain-sniper snipe add example.com");
-      process.exit(1);
-    }
-
     console.log(`\n◆ Snipe Engine Starting — ${targets.length} target(s)`);
     console.log(`  Registrar: ${registrar ? registrarLabel(registrar) : "none configured — domains will not be registered"}\n`);
     for (const t of targets) {
       console.log(`  ${t.domain.padEnd(30)} ${t.status.padEnd(12)} ${t.phase}`);
+    }
+    if (targets.length === 0) {
+      console.log("  Nothing to snipe yet. Domains you add are picked up within 30 seconds: domain-sniper snipe add example.com");
     }
     console.log(`\nPhases: hourly (registered) → frequent/5min (expired) → aggressive/30s (pending delete)`);
     console.log("Press Ctrl+C to stop\n");
@@ -1244,14 +1242,18 @@ snipeCmd
       onNotifyError: (message) => console.error(`  ⚠ ${message}`),
     });
 
-    await engine.start();
-
-    // Keep running
-    process.on("SIGINT", () => {
+    // SIGINT is Ctrl+C; SIGTERM comes from Docker and other service managers
+    let stopping = false;
+    const stop = () => {
+      if (stopping) return;
+      stopping = true;
       console.log("\nStopping snipe engine...");
-      engine.stop();
-      process.exit(0);
-    });
+      void engine.stop().finally(() => process.exit(0));
+    };
+    process.on("SIGINT", stop);
+    process.on("SIGTERM", stop);
+
+    await engine.start();
   });
 
 snipeCmd

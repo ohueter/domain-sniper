@@ -7,7 +7,7 @@ import { App } from "../src/app.js";
 import { closeInwxSessions } from "../src/core/inwx.js";
 import { getPriceBlock, registerDomain, type RegistrarConfig } from "../src/core/registrar.js";
 import { closeDb, getSnipe, setDbPath } from "../src/core/db.js";
-import { SnipeEngine, snipeDomain } from "../src/core/features/snipe.js";
+import { SnipeEngine, cancelSnipe, snipeDomain } from "../src/core/features/snipe.js";
 import { createDropCatcher } from "../src/core/features/drop-catch.js";
 import { DomainWatcher } from "../src/core/features/watch.js";
 import { parseMaxPrice } from "../src/core/validate.js";
@@ -110,6 +110,74 @@ describe("snipe engine", () => {
   test("rejects a useless limit", () => {
     expect(() => snipeDomain("a.com", { maxPrice: 0 })).toThrow("positive");
     expect(() => snipeDomain("a.com", { maxPrice: NaN })).toThrow("positive");
+  });
+
+  test("a slow round is not overtaken by the next one, which could buy twice", async () => {
+    snipeDomain("slow.com");
+    const engine = new SnipeEngine({ registrarConfig: config });
+    let checks = 0;
+    (engine as any)._running = true;
+    (engine as any).checkDomain = async () => { checks++; await Bun.sleep(50); };
+    await Promise.all([(engine as any).tick(), (engine as any).tick()]);
+    expect(checks).toBe(1);
+    await engine.stop();
+    cancelSnipe("slow.com");
+  });
+
+  test("stopping waits for an order in progress, but starts no new one", async () => {
+    snipeDomain("in-progress.com");
+    const engine = new SnipeEngine({ registrarConfig: config });
+    let release = () => {};
+    const attempt = (engine as any).attemptRegistration.bind(engine);
+    const started = new Promise<void>((resolve) => {
+      (engine as any).attemptRegistration = async (...args: unknown[]) => {
+        await new Promise<void>((r) => { release = r; resolve(); });
+        await attempt(...args);
+      };
+    });
+    const check = (engine as any).checkDomain(getSnipe("in-progress.com"));
+    await started;
+    const stopped = engine.stop();
+    release();
+    await stopped;
+    expect(getSnipe("in-progress.com").status).toBe("registered");
+    await check;
+
+    snipeDomain("too-late.com");
+    await (engine as any).checkDomain(getSnipe("too-late.com"));
+    expect(api.count("domain.create")).toBe(1);
+    expect(getSnipe("too-late.com").status).toBe("watching");
+  });
+
+  test("reports a refused order once and keeps trying; slows down when the domain is taken again", async () => {
+    const messages: string[] = [];
+    const engine = new SnipeEngine({ registrarConfig: config });
+    (engine as any).notify = async (_domain: string, _status: string, message: string) => { messages.push(message); };
+    const check = () => (engine as any).checkDomain(getSnipe("wanted.com"));
+    api.on["domain.create"] = () => ({ code: 2104, msg: "Billing failure" });
+    snipeDomain("wanted.com");
+    await check();
+    await check();
+    expect(api.count("domain.create")).toBe(2);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toContain("Billing failure");
+    expect(getSnipe("wanted.com").phase).toBe("aggressive");
+
+    const path = process.env.PATH;
+    const bin = mkdtempSync(join(tmpdir(), "domain-sniper-test-"));
+    writeFileSync(join(bin, "whois"), "#!/bin/sh\necho 'Registrar: Somebody'\n");
+    chmodSync(join(bin, "whois"), 0o755);
+    process.env.PATH = `${bin}:${path}`;
+    try {
+      await check();
+      await check();
+      expect(getSnipe("wanted.com").phase).toBe("aggressive"); // could be a mistake
+      await check();
+      expect(getSnipe("wanted.com")).toMatchObject({ status: "watching", phase: "hourly" });
+      expect(messages.at(-1)).toContain("registered again");
+    } finally {
+      process.env.PATH = path;
+    }
   });
 
   test("failed lookups are shown and reported once, and never count as taken", async () => {
