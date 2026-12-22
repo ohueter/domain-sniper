@@ -92,11 +92,11 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
   const [showPortfolio, setShowPortfolio] = useState(false);
   const [filter, setFilter] = useState<FilterConfig>({ ...DEFAULT_FILTER });
   const [logs, setLogs] = useState<{ id: number; time: string; msg: string; fg: string }[]>([
-    { id: 0, time: ts(), msg: "domsniper v0.2.0 — recon mode on", fg: theme.textMuted },
+    { id: 0, time: ts(), msg: "domsniper v0.2.0 — recon off (n toggles)", fg: theme.textMuted },
     { id: 1, time: ts(), msg: "Press ? for all commands", fg: theme.textMuted },
   ]);
   const [registrarConfig] = useState<RegistrarConfig | null>(loadConfigFromEnv());
-  const [reconMode, setReconMode] = useState(true);
+  const [reconMode, setReconMode] = useState(false);
   const [showActionMenu, setShowActionMenu] = useState(false);
   const [watcher, setWatcher] = useState<DomainWatcher | null>(null);
   const [watchCycle, setWatchCycle] = useState(0);

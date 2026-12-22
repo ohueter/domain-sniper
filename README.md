@@ -60,7 +60,10 @@ domsniper snipe run
 - **TLD Expansion** -- Check a name across all major TLDs
 - **Variations** -- Typos, plurals, prefixes, suffixes
 
-### Security Recon (on by default, toggle with `n` key)
+### Security Recon (off by default, toggle with `n` key)
+
+Actively probes the target's servers. Only use it on domains you are allowed to test.
+
 - **Port Scanner** -- 20 ports, banner grabbing
 - **Security Headers** -- 9 headers, A+ to F grading
 - **Email Security** -- SPF/DKIM/DMARC audit
