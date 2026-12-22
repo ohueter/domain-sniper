@@ -524,6 +524,44 @@ program
     console.log(JSON.stringify(config, null, 2));
   });
 
+// ─── Notify subcommand ──────────────────────────────────
+
+const notifyCmd = program
+  .command("notify")
+  .description("Notifications via Telegram, Slack, Discord or webhook");
+
+notifyCmd
+  .command("test")
+  .description("Send a test notification to every configured service")
+  .action(async () => {
+    const { notify } = await import("./core/features/notify.js");
+    const { findTelegramChats } = await import("./core/features/telegram.js");
+
+    const results = await notify({ domain: "example.com", status: "test", message: "Notifications from Domain Sniper work." });
+    console.log();
+    for (const { channel, error } of results) {
+      console.log(error ? `  ✗ ${channel}: ${error}` : `  ✓ ${channel}: sent`);
+    }
+    if (results.length === 0) console.log("  No service configured. See the notification settings in .env.example.");
+
+    const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+    if (token && results.some((r) => r.channel === "Telegram" && r.error)) {
+      const chats = await findTelegramChats(token).catch((err: unknown) => {
+        console.log(`\n  Cannot list the chats of your bot: ${err instanceof Error ? err.message : "Unknown error"}`);
+        return null;
+      });
+      if (chats?.length) {
+        console.log("\n  Chats your bot can see. Set one as TELEGRAM_CHAT_ID in .env:");
+        for (const chat of chats) console.log(`    ${String(chat.id).padEnd(16)} ${chat.type.padEnd(12)} ${chat.name}`);
+      } else if (chats) {
+        console.log("\n  To find the chat ID, send your bot a message, or add it to your channel and post something there.");
+        console.log("  Then run this command again.");
+      }
+    }
+    console.log();
+    if (results.length === 0 || results.some((r) => r.error)) process.exitCode = 1;
+  });
+
 // ─── Expiring subcommand ────────────────────────────────
 
 program

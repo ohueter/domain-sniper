@@ -49,3 +49,34 @@ export async function sendTelegram(token: string, chatId: string, text: string):
     link_preview_options: { is_disabled: true },
   });
 }
+
+export interface TelegramChat {
+  id: number;
+  type: string;
+  name: string;
+}
+
+interface RawChat {
+  id: number;
+  type: string;
+  title?: string;
+  username?: string;
+  first_name?: string;
+}
+
+/**
+ * Chats the bot heard from in the last 24 hours (Telegram keeps updates no longer), to look
+ * up the chat ID. Does not work while a webhook is set for the bot.
+ */
+export async function findTelegramChats(token: string): Promise<TelegramChat[]> {
+  const updates = await callTelegram<Record<string, { chat?: RawChat } | undefined>[]>(token, "getUpdates");
+  const chats = new Map<number, TelegramChat>();
+  for (const update of updates) {
+    const chat = (update.channel_post ?? update.message ?? update.my_chat_member)?.chat;
+    if (!chat) continue;
+    const name = chat.title ?? chat.username ?? chat.first_name ?? "";
+    // Anyone can choose their name, so keep control characters out of the terminal
+    chats.set(chat.id, { id: chat.id, type: chat.type, name: name.replace(/\p{C}/gu, "") });
+  }
+  return [...chats.values()];
+}

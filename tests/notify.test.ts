@@ -1,5 +1,6 @@
 import { test, expect, describe, beforeEach, afterEach } from "bun:test";
 import { describeFound, notify } from "../src/core/features/notify.js";
+import { findTelegramChats } from "../src/core/features/telegram.js";
 import { detectWebhookService, sendWebhook } from "../src/core/features/webhooks.js";
 
 const SLACK = "https://hooks.slack.com/services/T0/B0/secret";
@@ -124,6 +125,20 @@ describe("Telegram", () => {
     delete process.env.TELEGRAM_BOT_TOKEN;
     expect((await send())[0]!.error).toBe("TELEGRAM_BOT_TOKEN is not set");
     expect(sent).toEqual([]);
+  });
+
+  test("lists the chats the bot heard from", async () => {
+    const channel = { id: -1001234, type: "channel", title: "Alerts\u001b[31m" };
+    answer = () => Response.json({ ok: true, result: [
+      { update_id: 1, my_chat_member: { chat: channel } },
+      { update_id: 2, channel_post: { chat: channel, text: "hi" } },
+      { update_id: 3, message: { chat: { id: 42, type: "private", first_name: "Kim" } } },
+      { update_id: 4, poll: {} },
+    ] });
+    expect(await findTelegramChats(TOKEN)).toEqual([
+      { id: -1001234, type: "channel", name: "Alerts[31m" },
+      { id: 42, type: "private", name: "Kim" },
+    ]);
   });
 
   test("explains errors from Telegram, and never shows the token", async () => {
