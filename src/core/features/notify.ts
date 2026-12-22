@@ -132,6 +132,19 @@ export function describeFound(found: FoundDomain[]): Notification {
   return { domain: null, status: "found", message: `${found.length} domains found:\n${lines.join("\n")}`, domains: found };
 }
 
+/** One notification for everything bought together. */
+export function describeRegistered(domains: string[], registrar: string): Notification {
+  const [first] = domains;
+  if (first && domains.length === 1) {
+    return { domain: first, status: "registered", message: `${first} has been registered via ${registrar}!` };
+  }
+  return {
+    domain: null, status: "registered",
+    message: `${domains.length} domains have been registered via ${registrar}:\n${domains.join("\n")}`,
+    domains: domains.map((domain) => ({ domain, status: "registered" })),
+  };
+}
+
 function showOnDesktop(message: string): void {
   if (process.platform !== "darwin") return;
   // The message is passed as an argument, so it cannot be run as a script

@@ -1401,6 +1401,7 @@ async function runHeadless(domains: string[], options: CliOptions) {
 
   const { whoisLookup, verifyAvailability, parseDomainList } = await import("./core/whois.js");
   const { loadConfigFromEnv, checkAvailabilityViaRegistrar, registerDomain, registrarLabel, formatPrice, closeRegistrarSessions } = await import("./core/registrar.js");
+  const { describeRegistered, notify } = await import("./core/features/notify.js");
   const { readFileSync, existsSync } = await import("fs");
 
   let domainList = [...domains];
@@ -1722,6 +1723,7 @@ async function runHeadless(domains: string[], options: CliOptions) {
           const result = await registerDomain(domain, config);
           if (result.success) {
             console.log(`    ★ ${result.message}`);
+            await notify(describeRegistered([domain], registrarLabel(config)), { onError: (message) => console.error(`    ✗ ${message}`) });
           } else {
             console.log(`    ✗ Registration failed: ${result.error}`);
           }

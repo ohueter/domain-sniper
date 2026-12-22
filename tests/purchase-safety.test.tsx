@@ -289,8 +289,8 @@ describe("watch mode", () => {
 });
 
 describe("interactive app", () => {
-  const open = async (domains = ["purchase-test.invalid"]) => {
-    const ui = await testRender(<App initialDomains={domains} />, { width: 120, height: 40 });
+  const open = async (domains = ["purchase-test.invalid"], autoRegister = false) => {
+    const ui = await testRender(<App initialDomains={domains} autoRegister={autoRegister} />, { width: 120, height: 40 });
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false; // updates arrive on their own here
     const frame = async () => { await ui.renderOnce(); return ui.captureCharFrame(); };
     const until = async (check: (frame: string) => boolean) => {
@@ -307,27 +307,65 @@ describe("interactive app", () => {
     return { ui, press, until, first };
   };
 
-  test("a scan sends one notification for everything it found", async () => {
-    const messages: string[] = [];
-    const inwx = globalThis.fetch;
-    globalThis.fetch = (async (url: string, init?: RequestInit) => {
-      if (url !== "https://example.org/hook") return inwx(url, init);
-      messages.push(JSON.parse(String(init?.body)).details.message);
-      return new Response("ok");
-    }) as unknown as typeof fetch;
-    process.env.WEBHOOK_URL = "https://example.org/hook";
-    const { ui, until } = await open(["scan-a.invalid", "scan-b.invalid"]);
-    try {
-      await until(() => messages.length > 0);
-      expect(messages).toHaveLength(1);
-      expect(messages[0]).toStartWith("2 domains found:");
-      expect(messages[0]).toContain("scan-a.invalid: available");
-      expect(messages[0]).toContain("scan-b.invalid: available");
-    } finally {
-      delete process.env.WEBHOOK_URL;
-      ui.renderer.destroy();
-    }
-  }, 20_000);
+  describe("notifications", () => {
+    let messages: string[];
+    beforeEach(() => {
+      messages = [];
+      const inwx = globalThis.fetch;
+      globalThis.fetch = (async (url: string, init?: RequestInit) => {
+        if (url !== "https://example.org/hook") return inwx(url, init);
+        messages.push(JSON.parse(String(init?.body)).details.message);
+        return new Response("ok");
+      }) as unknown as typeof fetch;
+      process.env.WEBHOOK_URL = "https://example.org/hook";
+    });
+    afterEach(() => { delete process.env.WEBHOOK_URL; });
+
+    test("a scan sends one for everything it found", async () => {
+      const { ui, until } = await open(["scan-a.invalid", "scan-b.invalid"]);
+      try {
+        await until(() => messages.length > 0);
+        expect(messages).toHaveLength(1);
+        expect(messages[0]).toStartWith("2 domains found:");
+        expect(messages[0]).toContain("scan-a.invalid: available");
+        expect(messages[0]).toContain("scan-b.invalid: available");
+      } finally {
+        ui.renderer.destroy();
+      }
+    }, 20_000);
+
+    test("buying with r sends one, a refused order none", async () => {
+      const { ui, press, until } = await open();
+      try {
+        await until(() => messages.length === 1); // about the scan
+        api.on["domain.create"] = () => ({ code: 2400, msg: "Command failed" });
+        await press("r");
+        await press("y");
+        await until((f) => f.includes("FAIL purchase-test.invalid"));
+        await Bun.sleep(100);
+        expect(messages).toHaveLength(1);
+
+        delete api.on["domain.create"];
+        await press("r");
+        await press("y");
+        await until(() => messages.length > 1);
+        expect(messages.slice(1)).toEqual(["purchase-test.invalid has been registered via inwx SANDBOX!"]);
+      } finally {
+        ui.renderer.destroy();
+      }
+    }, 20_000);
+
+    test("a domain bought during the scan is not called available as well", async () => {
+      const { ui, until } = await open(["auto.invalid"], true);
+      try {
+        await until((f) => f.includes("Scan complete"));
+        await Bun.sleep(100);
+        expect(messages).toEqual(["auto.invalid has been registered via inwx SANDBOX!"]);
+      } finally {
+        ui.renderer.destroy();
+      }
+    }, 20_000);
+  });
 
   describe("z asks for a price limit", () => {
     let path = process.env.PATH;

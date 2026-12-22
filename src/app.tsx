@@ -26,7 +26,7 @@ import { rdapLookup } from "./core/features/rdap.js";
 import { checkSsl } from "./core/features/ssl-check.js";
 import { discoverSubdomains, getActiveSubdomains } from "./core/features/subdomain-discovery.js";
 import { checkMarketplaces } from "./core/features/marketplace.js";
-import { describeFound, notify, type FoundDomain } from "./core/features/notify.js";
+import { describeFound, describeRegistered, notify, type Notification, type FoundDomain } from "./core/features/notify.js";
 import { generateSuggestions, generateScoredSuggestions } from "./core/features/domain-suggest.js";
 import { addToPortfolio } from "./core/features/portfolio.js";
 import { snipeDomain, getSnipeTargets } from "./core/features/snipe.js";
@@ -121,6 +121,11 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
     const id = logIdRef.current++;
     setLogs((prev) => [...prev.slice(-80), { id, time: ts(), msg, fg }]);
   }, []);
+
+  /** No desktop notification: whoever scans or buys here is looking at the result. */
+  const notifyFromHere = useCallback((notification: Notification) => {
+    void notify(notification, { desktop: false, onError: (message) => log(message, theme.error) });
+  }, [log]);
 
   // ─── Domain Processing ──────────────────────────────────
 
@@ -314,6 +319,11 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
               return u;
             });
             log(regResult.success ? `★ ${regResult.message}` : `FAIL ${newDomains[i]}: ${regResult.error}`, regResult.success ? theme.secondary : theme.error);
+            if (regResult.success) {
+              // It is ours now, so the message about the scan must not call it available
+              foundInScan.current = foundInScan.current.filter((d) => d.domain !== newDomains[i]);
+              notifyFromHere(describeRegistered([newDomains[i]!], registrarLabel(registrarConfig)));
+            }
           } catch (err: unknown) {
             log(`REG failed: ${err instanceof Error ? err.message : "unknown"}`, theme.error);
           }
@@ -337,11 +347,8 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
     setMode("done");
     log("━━━ Scan complete ━━━", theme.info);
 
-    // No desktop notification: whoever started the scan is looking at the result
-    if (foundInScan.current.length > 0) {
-      void notify(describeFound(foundInScan.current), { desktop: false, onError: (message) => log(message, theme.error) });
-    }
-  }, [autoRegister, registrarConfig, processDomain, log, domains]);
+    if (foundInScan.current.length > 0) notifyFromHere(describeFound(foundInScan.current));
+  }, [autoRegister, registrarConfig, processDomain, log, notifyFromHere, domains]);
 
   // ─── Init ───────────────────────────────────────────────
 
@@ -856,12 +863,16 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
       ...shown,
     ], () => {
       // The confirmed price is the limit: if it went up since, nothing is bought
-      for (const d of entries) void handleRegister(d.domain, d.registrarCheck?.price);
+      void Promise.all(entries.map((d) => handleRegister(d.domain, d.registrarCheck?.price))).then((results) => {
+        const bought = entries.filter((_, i) => results[i]).map((d) => d.domain);
+        if (bought.length > 0) notifyFromHere(describeRegistered(bought, registrarLabel(registrarConfig)));
+      });
     });
   };
 
-  const handleRegister = async (domain: string, maxPrice?: number) => {
-    if (!registrarConfig?.apiKey) return;
+  /** @returns whether the domain was bought */
+  const handleRegister = async (domain: string, maxPrice?: number): Promise<boolean> => {
+    if (!registrarConfig?.apiKey) return false;
     const update = (change: Partial<DomainEntry>) =>
       setDomains((prev: DomainEntry[]) => prev.map((d) => (d.domain === domain ? { ...d, ...change } : d)));
     const previousStatus = domains.find((d) => d.domain === domain)?.status ?? "available";
@@ -870,6 +881,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
     const result = await registerDomain(domain, registrarConfig, { maxPrice });
     update({ status: result.success ? "registered" : previousStatus, registration: result });
     log(result.success ? `★ ${result.message}` : `FAIL ${domain}: ${result.error}`, result.success ? theme.secondary : theme.error);
+    return result.success;
   };
 
   // ─── Snipe ──────────────────────────────────────────────

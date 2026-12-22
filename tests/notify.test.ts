@@ -1,5 +1,5 @@
 import { test, expect, describe, beforeEach, afterEach } from "bun:test";
-import { describeFound, notify } from "../src/core/features/notify.js";
+import { describeFound, describeRegistered, notify } from "../src/core/features/notify.js";
 import { findTelegramChats, waitForTelegramChats } from "../src/core/features/telegram.js";
 import { detectWebhookService, sendWebhook } from "../src/core/features/webhooks.js";
 
@@ -178,4 +178,9 @@ describe("describeFound", () => {
     expect(message).toEndWith("… and 60 more");
     expect(domains).toHaveLength(100);
   });
+});
+
+test("describeRegistered shares one notification for everything bought together", () => {
+  expect(describeRegistered(["a.com"], "inwx")).toEqual({ domain: "a.com", status: "registered", message: "a.com has been registered via inwx!" });
+  expect(describeRegistered(["a.com", "b.com"], "inwx")).toMatchObject({ domain: null, message: "2 domains have been registered via inwx:\na.com\nb.com" });
 });
