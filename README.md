@@ -240,6 +240,7 @@ INWX_PASSWORD=your-sandbox-password
 ```
 
 - The domain owner is the default registrant of your account, or the contact set in `INWX_REGISTRANT_ID`. The other contacts are your account's defaults, or the owner if there are none.
+- Companies need `INWX_VAT_NUMBER` to register `.md` and `.it`. It is only sent for TLDs that require it.
 - New domains use the default nameservers of your account. Add the DNS records at INWX to connect a website or email.
 - Domains are renewed (and charged) automatically. Set `INWX_RENEWAL_MODE=AUTOEXPIRE` to let them expire instead.
 - Prices include VAT. Premium domains are only bought with a price limit.

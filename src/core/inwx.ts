@@ -24,6 +24,7 @@ const TOTP_MARGIN_MS = 500; // the clocks may differ slightly
 const CODE_OK = 1000;
 const CODE_PENDING = 1001;
 const CODE_AUTH_ERROR = 2200;
+const CODE_PARAMETER_MISSING = 2003;
 // Returned when a request arrives without a valid session. The command was not executed,
 // so it is safe to log in again and repeat it. (The API answers 2002, not 2200, here.)
 const NO_SESSION_CODES = new Set([2002, CODE_AUTH_ERROR, 2501]);
@@ -348,13 +349,24 @@ export async function inwxRegister(
 
     submitted = true;
     // No period: INWX then uses the default for the TLD, which is also what the price is for
-    const { code, resData } = await client.call("domain.create", {
+    const order = {
       domain,
       ...contacts,
       ...(ns ? { ns } : {}),
       renewalMode,
       ...(options.agreedPrice !== undefined ? { agreedPrice: options.agreedPrice } : {}),
-    }, CREATE_TIMEOUT_MS);
+    };
+    const { code, resData } = await client.call("domain.create", order, CREATE_TIMEOUT_MS)
+      .catch((err: unknown) => {
+        // .md and .it want the VAT number of companies. Send it only where it is asked for;
+        // the first order was refused, so ordering again is safe.
+        const needsVat = err instanceof InwxError && err.code === CODE_PARAMETER_MISSING && err.message.includes("VAT-NUMBER");
+        if (!needsVat) throw err;
+        if (!config.vatNumber) {
+          throw new InwxError("domain.create", err.code, "This TLD needs the VAT number of the owner — set INWX_VAT_NUMBER");
+        }
+        return client.call("domain.create", { ...order, extData: { "VAT-NUMBER": config.vatNumber } }, CREATE_TIMEOUT_MS);
+      });
 
     return {
       success: true,

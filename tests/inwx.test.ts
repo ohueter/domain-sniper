@@ -147,6 +147,24 @@ describe("registration", () => {
     expect(created()).toMatchObject({ ns: ["ns.example.net", "ns2.example.net"] });
   });
 
+  test("sends the VAT number only when INWX asks for it", async () => {
+    const orders = () => api.calls.filter((c) => c.method === "domain.create").map((c) => c.params.extData);
+    const vatNumber = "DE123456789";
+    await registerDomain("a.com", { ...config, vatNumber });
+    expect(orders()).toEqual([undefined]);
+
+    api.on["domain.create"] = (c) => c.params.extData ? { code: 1000, resData: { roId: 5 } }
+      : { code: 2003, msg: "Required parameter missing", reason: "The following parameter is missing: VAT-NUMBER" };
+    expect((await registerDomain("a.md", { ...config, vatNumber })).success).toBe(true);
+    expect(orders()).toEqual([undefined, undefined, { "VAT-NUMBER": vatNumber }]);
+
+    const missing = await registerDomain("a.md", config);
+    expect(missing.success).toBe(false);
+    expect(missing.error).toContain("set INWX_VAT_NUMBER");
+    expect(missing.error).not.toContain("result unknown");
+    expect(orders()).toHaveLength(4);
+  });
+
   test("still tries to register when there are no default nameservers", async () => {
     api.on["nameserverset.info"] = () => ({ code: 2303, msg: "Object does not exist" });
     expect((await registerDomain("a.com", config)).success).toBe(true);
@@ -194,6 +212,7 @@ describe("configuration", () => {
     expect(api.count("domain.create")).toBe(0);
     expect(load({ INWX_RENEWAL_MODE: " autoexpire " })?.renewalMode).toBe("AUTOEXPIRE");
     expect(load({ INWX_RENEWAL_MODE: "" })?.renewalMode).toBeUndefined();
+    expect(load({ INWX_VAT_NUMBER: "DE 123 456 789" })?.vatNumber).toBe("DE123456789");
   });
 
   const saved = { ...process.env };
