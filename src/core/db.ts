@@ -1246,6 +1246,8 @@ export function importLegacySessions(sessionDir: string): number {
 export type SnipeStatus = "watching" | "expiring" | "dropping" | "registering" | "registered" | "failed" | "cancelled";
 export type SnipePhase = "hourly" | "frequent" | "aggressive";
 
+const ACTIVE_SNIPE = "snipes.status IN ('watching', 'expiring', 'dropping', 'registering')";
+
 export function addSnipe(domain: string, details: {
   expiryDate?: string; registrarProvider?: string;
   /** null removes the limit of a domain that is already on the list, undefined keeps it */
@@ -1256,8 +1258,11 @@ export function addSnipe(domain: string, details: {
     INSERT INTO snipes (domain, expiry_date, registrar_provider, max_price)
     VALUES (?, ?, ?, ?)
     ON CONFLICT(domain) DO UPDATE SET
-      status = 'watching',
-      phase = 'hourly',
+      -- An active snipe keeps its pace. Any other starts again, with a check right away.
+      status = CASE WHEN ${ACTIVE_SNIPE} THEN snipes.status ELSE 'watching' END,
+      phase = CASE WHEN ${ACTIVE_SNIPE} THEN snipes.phase ELSE 'hourly' END,
+      last_checked = CASE WHEN ${ACTIVE_SNIPE} THEN snipes.last_checked END,
+      last_status = CASE WHEN ${ACTIVE_SNIPE} THEN snipes.last_status END,
       expiry_date = COALESCE(excluded.expiry_date, snipes.expiry_date),
       registrar_provider = COALESCE(excluded.registrar_provider, snipes.registrar_provider),
       max_price = CASE WHEN ? THEN NULL ELSE COALESCE(excluded.max_price, snipes.max_price) END,
@@ -1271,7 +1276,12 @@ export function getSnipe(domain: string): any | null {
 }
 
 export function getActiveSnipes(): any[] {
-  return getDb().query("SELECT * FROM snipes WHERE status IN ('watching', 'expiring', 'dropping', 'registering') ORDER BY expiry_date ASC").all();
+  return getDb().query(`SELECT * FROM snipes WHERE ${ACTIVE_SNIPE} ORDER BY expiry_date ASC`).all();
+}
+
+/** The snipe as it is now, or null if it was removed or is done. */
+export function getActiveSnipe(domain: string): any | null {
+  return getDb().query(`SELECT * FROM snipes WHERE domain = ? AND ${ACTIVE_SNIPE}`).get(domain);
 }
 
 export function getAllSnipes(): any[] {

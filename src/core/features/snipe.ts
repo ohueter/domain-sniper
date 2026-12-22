@@ -2,7 +2,7 @@ import { WHOIS_REFUSED, whoisLookup } from "../whois.js";
 import { registerDomain, registrarLabel, loadConfigFromEnv, type RegistrarConfig } from "../registrar.js";
 import { assertValidDomain } from "../validate.js";
 import {
-  addSnipe, getSnipe, getActiveSnipes, updateSnipeStatus, updateSnipeCheck,
+  addSnipe, getActiveSnipe, getActiveSnipes, getAllSnipes, updateSnipeStatus, updateSnipeCheck,
   markSnipeRegistered, type SnipeStatus, type SnipePhase,
 } from "../db.js";
 import { isInRegistryDns } from "./registry-dns.js";
@@ -27,6 +27,7 @@ export interface SnipeTarget {
   checkCount: number;
   lastChecked: string | null;
   lastStatus: string | null;
+  updatedAt: string;
 }
 
 // Phase intervals
@@ -149,11 +150,12 @@ export class SnipeEngine {
     return !(await isInRegistryDns(snipe.domain).catch(() => false));
   }
 
-  private async checkDomain(snipe: any): Promise<void> {
-    const domain = snipe.domain;
-
+  private async checkDomain({ domain }: { domain: string }): Promise<void> {
     try {
       const whois = await whoisLookup(domain);
+      // The list may have changed since this round began: do not buy what was removed, or above a new limit
+      const snipe = getActiveSnipe(domain);
+      if (!snipe) return;
 
       if (whois.error) {
         // Unknown is not "taken": the domain could be free without us noticing
@@ -316,18 +318,30 @@ export function cancelSnipe(domain: string): void {
   updateSnipeStatus(domain, "cancelled");
 }
 
+const toTarget = (s: any): SnipeTarget => ({
+  domain: s.domain,
+  maxPrice: s.max_price,
+  expiryDate: s.expiry_date,
+  status: s.status,
+  phase: s.phase,
+  checkCount: s.check_count,
+  lastChecked: s.last_checked,
+  lastStatus: s.last_status,
+  updatedAt: s.updated_at,
+});
+
 export function getSnipeTargets(): SnipeTarget[] {
-  const snipes = getActiveSnipes();
-  return snipes.map((s: any) => ({
-    domain: s.domain,
-    maxPrice: s.max_price,
-    expiryDate: s.expiry_date,
-    status: s.status,
-    phase: s.phase,
-    checkCount: s.check_count,
-    lastChecked: s.last_checked,
-    lastStatus: s.last_status,
-  }));
+  return getActiveSnipes().map(toTarget);
+}
+
+const LIST_ORDER = ["registering", "dropping", "expiring", "failed", "watching", "registered"];
+
+/** Also those that were bought or failed. The most urgent ones come first. */
+export function getSnipeList(): SnipeTarget[] {
+  return getAllSnipes().filter((s) => s.status !== "cancelled").map(toTarget).sort((a, b) =>
+    LIST_ORDER.indexOf(a.status) - LIST_ORDER.indexOf(b.status)
+    || (a.expiryDate ?? "9999").localeCompare(b.expiryDate ?? "9999")
+    || a.domain.localeCompare(b.domain));
 }
 
 export function createSnipeEngine(config: Partial<SnipeConfig> = {}): SnipeEngine {
