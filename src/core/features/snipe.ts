@@ -7,8 +7,7 @@ import {
   addSnipe, getSnipe, getActiveSnipes, updateSnipeStatus, updateSnipeCheck,
   markSnipeRegistered, type SnipeStatus, type SnipePhase,
 } from "../db.js";
-import { sendWebhook, type WebhookPayload } from "./webhooks.js";
-import { loadConfig } from "./config.js";
+import { notify } from "./notify.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -19,6 +18,7 @@ export interface SnipeConfig {
   onStatusChange?: (domain: string, status: SnipeStatus, phase: SnipePhase, message: string) => void;
   onRegistered?: (domain: string) => void;
   onFailed?: (domain: string, error: string) => void;
+  onNotifyError?: (message: string) => void;
 }
 
 export interface SnipeTarget {
@@ -175,7 +175,7 @@ export class SnipeEngine {
         markSnipeRegistered(domain);
         this.emit(domain, "registered", "aggressive", `SUCCESS — ${domain} registered via ${registrarLabel(config)}!`);
         this.config.onRegistered?.(domain);
-        await this.notify(domain, "registered", `${domain} has been REGISTERED successfully!`);
+        await this.notify(domain, "registered", `${domain} has been registered via ${registrarLabel(config)}!`);
       } else if (result.priceBlocked) {
         // Retrying every 30s will not change the price — stop and tell the user
         const error = result.error || "Price limit";
@@ -207,23 +207,10 @@ export class SnipeEngine {
   }
 
   private async notify(domain: string, status: string, message: string): Promise<void> {
-    // Desktop notification
-    try {
-      const script = `display notification "${message.replace(/["\\]/g, "")}" with title "Domain Sniper" sound name "Glass"`;
-      execFileAsync("osascript", ["-e", script]).catch(() => {});
-    } catch {}
-
-    // Webhook
-    const webhookUrl = this.config.webhookUrl || loadConfig().notifications.webhookUrl;
-    if (webhookUrl) {
-      const payload: WebhookPayload = {
-        domain,
-        status,
-        timestamp: new Date().toISOString(),
-        details: { message },
-      };
-      await sendWebhook(webhookUrl, payload).catch(() => {});
-    }
+    await notify({ domain, status, message }, {
+      webhookUrl: this.config.webhookUrl,
+      onError: this.config.onNotifyError,
+    });
   }
 }
 
@@ -268,5 +255,6 @@ export function createSnipeEngine(config: Partial<SnipeConfig> = {}): SnipeEngin
     onStatusChange: config.onStatusChange,
     onRegistered: config.onRegistered,
     onFailed: config.onFailed,
+    onNotifyError: config.onNotifyError,
   });
 }

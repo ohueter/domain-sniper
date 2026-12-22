@@ -1,15 +1,20 @@
 import { test, expect, describe, beforeEach, afterEach } from "bun:test";
-import { sendWebhook } from "../src/core/features/webhooks.js";
+import { notify } from "../src/core/features/notify.js";
+import { detectWebhookService, sendWebhook } from "../src/core/features/webhooks.js";
 
 const SLACK = "https://hooks.slack.com/services/T0/B0/secret";
 const DISCORD = "https://discord.com/api/webhooks/1/secret";
 const OTHER = "https://example.org/hook";
 
+const VARIABLES = ["SLACK_WEBHOOK_URL", "DISCORD_WEBHOOK_URL", "WEBHOOK_URL"];
+
+const savedEnv = { ...process.env };
 const originalFetch = globalThis.fetch;
 let sent: { url: string; body: any }[];
 let answer: (url: string) => Response;
 
 beforeEach(() => {
+  for (const name of VARIABLES) delete process.env[name]; // the developer's own .env
   sent = [];
   answer = () => new Response("ok");
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -17,7 +22,15 @@ beforeEach(() => {
     return answer(String(input));
   }) as typeof fetch;
 });
-afterEach(() => { globalThis.fetch = originalFetch; });
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+  for (const name of VARIABLES) delete process.env[name];
+  Object.assign(process.env, savedEnv);
+});
+
+/** Without desktop notification and without the config file of the developer. */
+const send = (options: Parameters<typeof notify>[1] = {}) =>
+  notify({ domain: "a.com", status: "available", message: "a.com is available" }, { desktop: false, webhookUrl: "", ...options });
 
 describe("webhook messages", () => {
   const payload = {
@@ -42,5 +55,49 @@ describe("webhook messages", () => {
   test("very long messages are shortened instead of being rejected", async () => {
     await sendWebhook(DISCORD, { ...payload, details: { message: "x".repeat(9000) } });
     expect(sent[0]!.body.embeds[0].description.length).toBeLessThan(4096);
+  });
+});
+
+describe("channels", () => {
+  test("sends to every service that is set, each in its own format", async () => {
+    Object.assign(process.env, { SLACK_WEBHOOK_URL: SLACK, DISCORD_WEBHOOK_URL: DISCORD, WEBHOOK_URL: OTHER });
+    expect(await send()).toEqual([{ channel: "Slack" }, { channel: "Discord" }, { channel: "Webhook" }]);
+    expect(sent.map((s) => s.url)).toEqual([SLACK, DISCORD, OTHER]);
+    expect(sent[0]!.body.text).toContain("a.com is available");
+    expect(sent[1]!.body.embeds[0].description).toBe("a.com is available");
+    expect(sent[2]!.body).toMatchObject({ domain: "a.com", status: "available", details: { message: "a.com is available" } });
+  });
+
+  test("does nothing when no service is set", async () => {
+    process.env.SLACK_WEBHOOK_URL = " ";
+    expect(await send()).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+
+  test("the address from the config file still works, but is not used twice", async () => {
+    await send({ webhookUrl: SLACK });
+    expect(sent[0]!.body.text).toContain("a.com is available");
+    process.env.SLACK_WEBHOOK_URL = SLACK;
+    await send({ webhookUrl: SLACK });
+    expect(sent.length).toBe(2);
+  });
+
+  test("recognizes services by host name only", () => {
+    expect(detectWebhookService(SLACK)).toBe("slack");
+    expect(detectWebhookService(DISCORD)).toBe("discord");
+    expect(detectWebhookService("https://discordapp.com/api/webhooks/1/x")).toBe("discord");
+    expect(detectWebhookService("https://example.org/?to=hooks.slack.com")).toBe("json");
+    expect(detectWebhookService("not a url")).toBe("json");
+  });
+
+  test("reports failures without the secret address, and still tries the others", async () => {
+    Object.assign(process.env, { SLACK_WEBHOOK_URL: SLACK, DISCORD_WEBHOOK_URL: DISCORD });
+    answer = (url) => new Response("no", { status: url === SLACK ? 404 : 200 });
+    const errors: string[] = [];
+    expect(await send({ onError: (e) => errors.push(e) })).toEqual([{ channel: "Slack", error: "HTTP 404" }, { channel: "Discord" }]);
+    expect(errors).toEqual(["Slack notification failed: HTTP 404"]);
+
+    answer = (url) => { throw new Error(`cannot reach ${url}`); };
+    expect((await send())[0]!.error).toBe("cannot reach (address hidden)");
   });
 });

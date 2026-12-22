@@ -1464,6 +1464,7 @@ snipeCmd
       onFailed: (domain, error) => {
         console.log(`\n  ✗ FAILED — ${domain}: ${error}\n`);
       },
+      onNotifyError: (message) => console.error(`  ⚠ ${message}`),
     });
 
     await engine.start();

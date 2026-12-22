@@ -5,6 +5,15 @@ export interface WebhookPayload {
   details?: Record<string, unknown>;
 }
 
+export type WebhookService = "slack" | "discord" | "json";
+
+export function detectWebhookService(url: string): WebhookService {
+  const host = URL.canParse(url) ? new URL(url).hostname : "";
+  if (host === "hooks.slack.com") return "slack";
+  if (/(^|\.)(discord|discordapp)\.com$/.test(host)) return "discord";
+  return "json";
+}
+
 const DISCORD_COLORS: Record<string, number> = {
   available: 0x00e88f,
   registered: 0x00e88f,
@@ -23,21 +32,19 @@ function payloadText(payload: WebhookPayload): string {
 
 export async function sendWebhook(
   url: string,
-  payload: WebhookPayload
+  payload: WebhookPayload,
+  service: WebhookService = detectWebhookService(url)
 ): Promise<{ success: boolean; error?: string }> {
   try {
-    // Detect Slack vs Discord vs generic
-    const isSlack = url.includes("hooks.slack.com");
-    const isDiscord = url.includes("discord.com/api/webhooks");
     const title = `Domain Sniper: ${payload.status.toUpperCase()}`;
 
     let body: string;
 
-    if (isSlack) {
+    if (service === "slack") {
       // Slack treats these three characters as markup
       const text = payloadText(payload).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
       body = JSON.stringify({ text: `*${title}*\n${text}` });
-    } else if (isDiscord) {
+    } else if (service === "discord") {
       body = JSON.stringify({
         embeds: [{
           title,
