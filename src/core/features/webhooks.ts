@@ -5,6 +5,22 @@ export interface WebhookPayload {
   details?: Record<string, unknown>;
 }
 
+const DISCORD_COLORS: Record<string, number> = {
+  available: 0x00e88f,
+  registered: 0x00e88f,
+  expired: 0xf5c542,
+  failed: 0xe5484d,
+};
+
+// Discord allows 4096 characters and Slack recommends at most 4000
+const MAX_TEXT_LENGTH = 3500;
+
+function payloadText(payload: WebhookPayload): string {
+  const message = payload.details?.message;
+  const text = typeof message === "string" && message ? message : `${payload.domain} is now ${payload.status}`;
+  return text.length > MAX_TEXT_LENGTH ? `${text.slice(0, MAX_TEXT_LENGTH)}…` : text;
+}
+
 export async function sendWebhook(
   url: string,
   payload: WebhookPayload
@@ -13,28 +29,20 @@ export async function sendWebhook(
     // Detect Slack vs Discord vs generic
     const isSlack = url.includes("hooks.slack.com");
     const isDiscord = url.includes("discord.com/api/webhooks");
+    const title = `Domain Sniper: ${payload.status.toUpperCase()}`;
 
     let body: string;
 
     if (isSlack) {
-      body = JSON.stringify({
-        text: `*Domain Sniper Alert*\n\`${payload.domain}\` is now *${payload.status.toUpperCase()}*`,
-        blocks: [
-          {
-            type: "section",
-            text: {
-              type: "mrkdwn",
-              text: `*Domain Sniper Alert*\n\n\`${payload.domain}\` is now *${payload.status.toUpperCase()}*\n_${payload.timestamp}_`,
-            },
-          },
-        ],
-      });
+      // Slack treats these three characters as markup
+      const text = payloadText(payload).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      body = JSON.stringify({ text: `*${title}*\n${text}` });
     } else if (isDiscord) {
       body = JSON.stringify({
         embeds: [{
-          title: "Domain Sniper Alert",
-          description: `\`${payload.domain}\` is now **${payload.status.toUpperCase()}**`,
-          color: payload.status === "available" ? 0x00e88f : payload.status === "expired" ? 0xf5c542 : 0x5c9cf5,
+          title,
+          description: payloadText(payload),
+          color: DISCORD_COLORS[payload.status] ?? 0x5c9cf5,
           timestamp: payload.timestamp,
         }],
       });
