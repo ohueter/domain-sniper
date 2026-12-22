@@ -79,3 +79,15 @@ export function getConfigPath(): string {
 export function resetConfig(): void {
   saveConfig(DEFAULT_CONFIG);
 }
+
+const SECRET_KEYS = new Set(["webhookUrl", "smtpPass", "apiKey", "apiSecret"]);
+
+/** Whether a key such as "notifications.webhookUrl" holds a secret. */
+export function isSecretKey(key: string): boolean {
+  return SECRET_KEYS.has(key.split(".").at(-1)!);
+}
+
+/** The config as JSON for display, without its secrets. */
+export function formatConfig(config: DomainSniperConfig): string {
+  return JSON.stringify(config, (key, value: unknown) => (isSecretKey(key) && value ? "(set, hidden)" : value), 2);
+}

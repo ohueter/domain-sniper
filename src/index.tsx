@@ -487,7 +487,7 @@ program
   .option("--reset", "Reset to defaults")
   .option("--set <key=value>", "Set a config value (e.g., concurrency=10)")
   .action(async (opts: { path?: boolean; show?: boolean; reset?: boolean; set?: string }) => {
-    const { loadConfig, saveConfig, getConfigPath, resetConfig } = await import("./core/features/config.js");
+    const { loadConfig, saveConfig, getConfigPath, resetConfig, formatConfig, isSecretKey } = await import("./core/features/config.js");
 
     if (opts.path) { console.log(getConfigPath()); return; }
     if (opts.reset) { resetConfig(); console.log("Config reset to defaults"); return; }
@@ -516,12 +516,11 @@ program
       else if (!isNaN(numVal) && value !== "") obj[lastKey] = numVal;
       else obj[lastKey] = value;
       saveConfig(config);
-      console.log(`Set ${key} = ${value}`);
+      console.log(`Set ${key}${isSecretKey(key) ? "" : ` = ${value}`}`);
       return;
     }
     // Default: show config
-    const config = loadConfig();
-    console.log(JSON.stringify(config, null, 2));
+    console.log(formatConfig(loadConfig()));
   });
 
 // ─── Notify subcommand ──────────────────────────────────
