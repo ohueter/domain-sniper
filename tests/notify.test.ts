@@ -181,6 +181,12 @@ describe("describeFound", () => {
 });
 
 test("describeRegistered shares one notification for everything bought together", () => {
-  expect(describeRegistered(["a.com"], "inwx")).toEqual({ domain: "a.com", status: "registered", message: "a.com has been registered via inwx!" });
-  expect(describeRegistered(["a.com", "b.com"], "inwx")).toMatchObject({ domain: null, message: "2 domains have been registered via inwx:\na.com\nb.com" });
+  expect(describeRegistered([{ domain: "a.com" }], "inwx")).toEqual({ domain: "a.com", status: "registered", message: "a.com has been registered via inwx!" });
+  expect(describeRegistered([{ domain: "a.com" }, { domain: "b.com" }], "inwx")).toMatchObject({ domain: null, message: "2 domains have been registered via inwx:\na.com\nb.com" });
+});
+
+test("describeRegistered does not promise what the registry has not confirmed", () => {
+  const order = { domain: "a.md", pending: true };
+  expect(describeRegistered([order], "inwx")).toMatchObject({ status: "ordered", message: expect.stringContaining("not confirmed it yet") });
+  expect(describeRegistered([order, { domain: "b.com" }], "inwx").message).toMatch(/a\.md \(ordered, not confirmed yet.*\nb\.com$/);
 });

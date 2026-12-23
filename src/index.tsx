@@ -1742,7 +1742,7 @@ async function runHeadless(domains: string[], options: CliOptions) {
           const result = await registerDomain(domain, config);
           if (result.success) {
             console.log(`    ★ ${result.message}`);
-            await notify(describeRegistered([domain], registrarLabel(config)), { onError: (message) => console.error(`    ✗ ${message}`) });
+            await notify(describeRegistered([result], registrarLabel(config)), { onError: (message) => console.error(`    ✗ ${message}`) });
           } else {
             console.log(`    ✗ Registration failed: ${result.error}`);
           }

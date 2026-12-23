@@ -402,6 +402,7 @@ export async function inwxRegister(
       message: code === CODE_PENDING
         ? `Registration of ${domain} submitted to ${where}, waiting for the registry`
         : `Domain ${domain} registered via ${where}!`,
+      ...(code === CODE_PENDING ? { pending: true } : {}),
       orderId: resData.roId !== undefined ? String(resData.roId) : undefined,
     };
   } catch (err: unknown) {

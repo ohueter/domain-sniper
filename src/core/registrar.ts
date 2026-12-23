@@ -50,6 +50,8 @@ export interface RegistrationResult {
   error?: string;
   /** Not bought because of the price. Retrying will not help. */
   priceBlocked?: boolean;
+  /** The order was accepted, but the registry has not confirmed it and may still refuse. */
+  pending?: boolean;
 }
 
 export interface AvailabilityCheckResult {

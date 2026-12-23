@@ -353,7 +353,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
             if (regResult.success) {
               // It is ours now, so the message about the scan must not call it available
               foundInScan.current = foundInScan.current.filter((d) => d.domain !== domain);
-              notifyFromHere(describeRegistered([domain], registrarLabel(registrarConfig)));
+              notifyFromHere(describeRegistered([regResult], registrarLabel(registrarConfig)));
             }
           } catch (err: unknown) {
             log(`REG failed: ${err instanceof Error ? err.message : "unknown"}`, theme.error);
@@ -957,15 +957,15 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
     ], () => {
       // The confirmed price is the limit: if it went up since, nothing is bought
       void Promise.all(entries.map((d) => handleRegister(d.domain, d.registrarCheck?.price))).then((results) => {
-        const bought = entries.filter((_, i) => results[i]).map((d) => d.domain);
+        const bought = results.filter((r) => r !== null);
         if (bought.length > 0) notifyFromHere(describeRegistered(bought, registrarLabel(registrarConfig)));
       });
     });
   };
 
-  /** @returns whether the domain was bought */
-  const handleRegister = async (domain: string, maxPrice?: number): Promise<boolean> => {
-    if (!registrarConfig?.apiKey) return false;
+  /** @returns null if the domain was not bought */
+  const handleRegister = async (domain: string, maxPrice?: number): Promise<RegistrationResult | null> => {
+    if (!registrarConfig?.apiKey) return null;
     const update = (change: Partial<DomainEntry>) => updateDomain(domain, (d) => ({ ...d, ...change }));
     const previousStatus = domains.find((d) => d.domain === domain)?.status ?? "available";
     log(`Registering ${domain}...`, theme.info);
@@ -973,7 +973,7 @@ export function App({ initialDomains, batchFile, autoRegister = false }: AppProp
     const result = await registerDomain(domain, registrarConfig, { maxPrice });
     update({ status: result.success ? "registered" : previousStatus, registration: result });
     log(result.success ? `★ ${result.message}` : `FAIL ${domain}: ${result.error}`, result.success ? theme.secondary : theme.error);
-    return result.success;
+    return result.success ? result : null;
   };
 
   // ─── Snipe ──────────────────────────────────────────────

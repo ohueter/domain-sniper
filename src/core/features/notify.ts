@@ -133,15 +133,19 @@ export function describeFound(found: FoundDomain[]): Notification {
 }
 
 /** One notification for everything bought together. */
-export function describeRegistered(domains: string[], registrar: string): Notification {
-  const [first] = domains;
-  if (first && domains.length === 1) {
-    return { domain: first, status: "registered", message: `${first} has been registered via ${registrar}!` };
+export function describeRegistered(bought: { domain: string; pending?: boolean }[], registrar: string): Notification {
+  const [first] = bought;
+  if (first && bought.length === 1) {
+    const { domain, pending } = first;
+    return pending
+      ? { domain, status: "ordered", message: `${domain} has been ordered via ${registrar}, but the registry has not confirmed it yet and may still refuse. Check your account there in a few days.` }
+      : { domain, status: "registered", message: `${domain} has been registered via ${registrar}!` };
   }
+  const lines = bought.map(({ domain, pending }) => (pending ? `${domain} (ordered, not confirmed yet: check your account in a few days)` : domain));
   return {
     domain: null, status: "registered",
-    message: `${domains.length} domains have been registered via ${registrar}:\n${domains.join("\n")}`,
-    domains: domains.map((domain) => ({ domain, status: "registered" })),
+    message: `${bought.length} domains have been registered via ${registrar}:\n${lines.join("\n")}`,
+    domains: bought.map(({ domain, pending }) => ({ domain, status: pending ? "ordered" : "registered" })),
   };
 }
 

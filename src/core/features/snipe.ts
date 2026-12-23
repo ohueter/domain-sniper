@@ -6,7 +6,7 @@ import {
   markSnipeRegistered, type SnipeStatus, type SnipePhase,
 } from "../db.js";
 import { isInRegistryDns } from "./registry-dns.js";
-import { LOOKUP_FAILURES_BEFORE_NOTIFY, notify } from "./notify.js";
+import { LOOKUP_FAILURES_BEFORE_NOTIFY, describeRegistered, notify } from "./notify.js";
 import { describeSnipes, isActiveSnipe, lastReportTime } from "./snipe-report.js";
 
 export interface SnipeConfig {
@@ -252,9 +252,10 @@ export class SnipeEngine {
           this.takenAnswers.set(domain, answers);
           if (answers >= TAKEN_BEFORE_SLOWDOWN) {
             this.takenAnswers.delete(domain);
-            this.refusedOrders.delete(domain);
+            const ordered = this.refusedOrders.delete(domain);
             updateSnipeStatus(domain, "watching", "hourly");
-            const message = `${domain} is registered again: it was renewed, or somebody else got it. Back to checking every hour.`;
+            const message = `${domain} is registered again: it was renewed, or somebody else got it. Back to checking every hour.`
+              + (ordered ? " Look into your registrar account as well: one of the failed orders may have gone through after all." : "");
             this.emit(domain, "watching", "hourly", message);
             await this.notify(domain, "taken", message);
           }
@@ -278,6 +279,7 @@ export class SnipeEngine {
   private async attemptRegistration(domain: string, snipe: any): Promise<void> {
     const config = this.config.registrarConfig || loadConfigFromEnv();
     if (!config?.apiKey) {
+      updateSnipeCheck(domain, "reg-failed: no registrar configured");
       updateSnipeStatus(domain, "failed");
       this.emit(domain, "failed", "aggressive", "No registrar configured — cannot register");
       this.config.onFailed?.(domain, "No registrar configured");
@@ -291,10 +293,12 @@ export class SnipeEngine {
       const result = await registerDomain(domain, config, { maxPrice });
 
       if (result.success) {
+        const { status, message } = describeRegistered([result], registrarLabel(config));
+        updateSnipeCheck(domain, result.pending ? "ordered, but not confirmed yet" : "bought");
         markSnipeRegistered(domain);
-        this.emit(domain, "registered", "aggressive", `SUCCESS — ${domain} registered via ${registrarLabel(config)}!`);
+        this.emit(domain, "registered", "aggressive", message);
         this.config.onRegistered?.(domain);
-        await this.notify(domain, "registered", `${domain} has been registered via ${registrarLabel(config)}!`);
+        await this.notify(domain, status, message);
       } else if (result.priceBlocked) {
         // Retrying every 30s will not change the price — stop and tell the user
         const error = result.error || "Price limit";

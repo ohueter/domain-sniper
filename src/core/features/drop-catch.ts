@@ -1,7 +1,7 @@
 import { whoisLookup } from "../whois.js";
 import { registerDomain, registrarLabel, type RegistrarConfig } from "../registrar.js";
 import { assertValidDomain } from "../validate.js";
-import { LOOKUP_FAILURES_BEFORE_NOTIFY, notify } from "./notify.js";
+import { LOOKUP_FAILURES_BEFORE_NOTIFY, describeRegistered, notify } from "./notify.js";
 import { execFile } from "child_process";
 import { promisify } from "util";
 
@@ -37,6 +37,7 @@ export class DropCatcher {
   private _running = false;
   private _succeeded = false;
   private lookupFailures = 0; // in a row
+  private refusalReported = false;
 
   constructor(config: DropCatchConfig) {
     assertValidDomain(config.domain);
@@ -62,7 +63,7 @@ export class DropCatcher {
   }
 
   /** Callers may exit the program in onSuccess and onFailed, so wait for this before calling them. */
-  private async notify(status: "registered" | "failed" | "unknown", message: string): Promise<void> {
+  private async notify(status: string, message: string): Promise<void> {
     await notify({ domain: this.config.domain, status, message }, { onError: this.config.onNotifyError });
   }
 
@@ -130,9 +131,10 @@ export class DropCatcher {
 
           if (result.success) {
             this._succeeded = true;
-            this.emit("success", `Successfully registered ${this.config.domain}!`);
+            const { status, message } = describeRegistered([result], registrarLabel(this.config.registrarConfig));
+            this.emit("success", message);
             this.stop();
-            await this.notify("registered", `${this.config.domain} has been registered via ${registrarLabel(this.config.registrarConfig)}!`);
+            await this.notify(status, message);
             this.config.onSuccess?.(this.config.domain);
           } else if (result.priceBlocked) {
             this.emit("failed", `Not registered: ${result.error}`);
@@ -142,6 +144,10 @@ export class DropCatcher {
           } else {
             this.emit("failed", `Registration failed: ${result.error || "Unknown error"}`);
             // Don't stop — keep trying in case of transient failure
+            if (!this.refusalReported) {
+              this.refusalReported = true;
+              await this.notify("failed", `${this.config.domain} is available, but could not be registered. Still trying. Reason: ${result.error}`);
+            }
           }
         } else {
           this.emit("watching", `Attempt ${this.attempt}/${this.config.maxAttempts} — DNS empty but WHOIS still registered`);
@@ -178,7 +184,7 @@ export function formatDropCatchStatus(status: DropCatchStatus): string {
     case "watching": return `${progress} Watching ${status.domain}...`;
     case "detected": return `${progress} DETECTED — ${status.domain} may be dropping!`;
     case "registering": return `${progress} REGISTERING ${status.domain}...`;
-    case "success": return `${progress} SUCCESS — ${status.domain} registered!`;
+    case "success": return `${progress} SUCCESS — ${status.message}`;
     case "failed": return `${progress} FAILED — ${status.message}`;
     case "expired_timeout": return `${progress} TIMEOUT — stopped monitoring`;
   }

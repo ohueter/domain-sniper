@@ -178,9 +178,45 @@ describe("snipe engine", () => {
       await check();
       expect(getSnipe("wanted.com")).toMatchObject({ status: "watching", phase: "hourly" });
       expect(messages.at(-1)).toContain("registered again");
+      expect(messages.at(-1)).toContain("may have gone through"); // because it had been ordered
     } finally {
       process.env.PATH = path;
     }
+  });
+
+  test("tells an unconfirmed order from a purchase, and why nothing was ordered", async () => {
+    const run = async (domain: string, registrarConfig: RegistrarConfig | null) => {
+      const messages: string[] = [];
+      const engine = new SnipeEngine({ registrarConfig });
+      (engine as any).notify = async (_domain: string, status: string, message: string) => { messages.push(`${status}: ${message}`); };
+      snipeDomain(domain);
+      await (engine as any).checkDomain(getSnipe(domain));
+      return messages;
+    };
+    api.on["domain.create"] = () => ({ code: 1001, msg: "action pending", resData: { roId: 7 } });
+    expect(await run("pending.com", config)).toEqual([expect.stringContaining("ordered: pending.com has been ordered via inwx SANDBOX, but")]);
+    expect(getSnipe("pending.com")).toMatchObject({ status: "registered", last_status: "ordered, but not confirmed yet" });
+
+    delete process.env.REGISTRAR_PROVIDER; // which the engine would use instead
+    delete process.env.INWX_USERNAME;
+    try {
+      expect(await run("nobody.com", null)).toEqual([expect.stringContaining("no registrar configured")]);
+      expect(getSnipe("nobody.com")).toMatchObject({ status: "failed", last_status: "reg-failed: no registrar configured" });
+    } finally {
+      Object.assign(process.env, { REGISTRAR_PROVIDER: "inwx", INWX_USERNAME: "tester" });
+    }
+  });
+
+  test("drop catch reports a refused order once", async () => {
+    const messages: string[] = [];
+    api.on["domain.create"] = () => ({ code: 2104, msg: "Billing failure" });
+    const catcher = createDropCatcher({ domain: "refused.com", registrarConfig: config, pollIntervalMs: 20 });
+    (catcher as any).notify = async (_status: string, message: string) => { messages.push(message); };
+    void catcher.start();
+    for (let i = 0; i < 100 && api.count("domain.create") < 3; i++) await Bun.sleep(20);
+    catcher.stop();
+    expect(api.count("domain.create")).toBeGreaterThan(2);
+    expect(messages).toEqual([expect.stringContaining("Billing failure")]);
   });
 
   test("checks every 30s only in the last days, and remembers the expiry date", async () => {
