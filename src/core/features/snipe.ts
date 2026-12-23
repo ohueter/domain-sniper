@@ -1,9 +1,9 @@
 import { WHOIS_REFUSED, whoisLookup } from "../whois.js";
-import { registerDomain, registrarLabel, loadConfigFromEnv, type RegistrarConfig } from "../registrar.js";
+import { ORDER_RETRIES_TEXT, ORDER_RETRY_DELAYS_MS, registerDomain, registrarLabel, loadConfigFromEnv, type RegistrarConfig } from "../registrar.js";
 import { assertValidDomain } from "../validate.js";
 import {
   addSnipe, getActiveSnipe, getActiveSnipes, getAllSnipes, getState, setState, updateSnipeStatus, updateSnipeCheck,
-  markSnipeRegistered, type SnipeStatus, type SnipePhase,
+  countOrderAttempt, markSnipeRegistered, resetOrderAttempts, type SnipeStatus, type SnipePhase,
 } from "../db.js";
 import { isInRegistryDns } from "./registry-dns.js";
 import { LOOKUP_FAILURES_BEFORE_NOTIFY, describeRegistered, notify } from "./notify.js";
@@ -54,6 +54,9 @@ const PAUSE_AFTER_REFUSAL_MS = 3600_000;
 
 const getTld = (domain: string) => domain.split(".").pop()!.toLowerCase();
 
+/** Beginning of last_status after a failed order */
+const ORDER_REFUSED = "reg-failed: ";
+
 const LAST_REPORT = "last_snipe_report";
 const REPORT_RETRY_MS = 3600_000;
 
@@ -71,7 +74,6 @@ export class SnipeEngine {
   private takenAnswers = new Map<string, number>(); // in a row, by domain that was about to drop
   private lastDnsCheck = new Map<string, number>(); // by domain
   private refusedUntil = new Map<string, number>(); // by TLD
-  private refusedOrders = new Set<string>(); // domains whose refused order was reported
 
   private nextReportAttempt = 0;
 
@@ -164,6 +166,9 @@ export class SnipeEngine {
     if (!snipe.last_checked) return true;
     // Checks end a little after the round began. Without the tolerance, every second round is skipped.
     const elapsed = Date.now() - new Date(snipe.last_checked + "Z").getTime() + TICK_MS / 2;
+    if (snipe.order_attempts > 0 && snipe.last_status?.startsWith(ORDER_REFUSED)) {
+      return elapsed >= (ORDER_RETRY_DELAYS_MS[snipe.order_attempts - 1] ?? 0);
+    }
     const phase: SnipePhase = snipe.phase in PHASE_INTERVALS ? snipe.phase : "hourly";
     if (elapsed >= PHASE_INTERVALS[phase]) return true;
 
@@ -252,7 +257,8 @@ export class SnipeEngine {
           this.takenAnswers.set(domain, answers);
           if (answers >= TAKEN_BEFORE_SLOWDOWN) {
             this.takenAnswers.delete(domain);
-            const ordered = this.refusedOrders.delete(domain);
+            const ordered = snipe.order_attempts > 0;
+            resetOrderAttempts(domain);
             updateSnipeStatus(domain, "watching", "hourly");
             const message = `${domain} is registered again: it was renewed, or somebody else got it. Back to checking every hour.`
               + (ordered ? " Look into your registrar account as well: one of the failed orders may have gone through after all." : "");
@@ -279,7 +285,7 @@ export class SnipeEngine {
   private async attemptRegistration(domain: string, snipe: any): Promise<void> {
     const config = this.config.registrarConfig || loadConfigFromEnv();
     if (!config?.apiKey) {
-      updateSnipeCheck(domain, "reg-failed: no registrar configured");
+      updateSnipeCheck(domain, `${ORDER_REFUSED}no registrar configured`);
       updateSnipeStatus(domain, "failed");
       this.emit(domain, "failed", "aggressive", "No registrar configured — cannot register");
       this.config.onFailed?.(domain, "No registrar configured");
@@ -287,40 +293,51 @@ export class SnipeEngine {
       return;
     }
 
-    try {
-      // registerDomain refuses to buy if the price is above the limit or unknown
-      const maxPrice: number | undefined = snipe.max_price ?? this.config.maxPrice;
-      const result = await registerDomain(domain, config, { maxPrice });
-
-      if (result.success) {
-        const { status, message } = describeRegistered([result], registrarLabel(config));
-        updateSnipeCheck(domain, result.pending ? "ordered, but not confirmed yet" : "bought");
-        markSnipeRegistered(domain);
-        this.emit(domain, "registered", "aggressive", message);
-        this.config.onRegistered?.(domain);
-        await this.notify(domain, status, message);
-      } else if (result.priceBlocked) {
-        // Retrying every 30s will not change the price — stop and tell the user
-        const error = result.error || "Price limit";
-        updateSnipeCheck(domain, `price-blocked: ${error}`);
-        updateSnipeStatus(domain, "failed");
-        this.emit(domain, "failed", "aggressive", `Not registered: ${error}`);
-        this.config.onFailed?.(domain, error);
-        await this.notify(domain, "failed", `${domain} is available but was not bought: ${error}`);
-      } else {
-        // Registration failed — keep trying
-        updateSnipeCheck(domain, `reg-failed: ${result.error}`);
-        this.emit(domain, "dropping", "aggressive", `Registration attempt failed: ${result.error} — retrying...`);
-        if (!this.refusedOrders.has(domain)) {
-          this.refusedOrders.add(domain);
-          await this.notify(domain, "failed", `${domain} is available, but could not be registered. Trying again every 30 seconds. Reason: ${result.error}`);
-        }
-      }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Registration error";
-      updateSnipeCheck(domain, `reg-error: ${msg}`);
-      this.emit(domain, "dropping", "aggressive", `Registration error: ${msg} — retrying...`);
+    const attempt = countOrderAttempt(domain);
+    if (attempt > ORDER_RETRY_DELAYS_MS.length + 1) {
+      // Only if the program ended during the last attempt
+      await this.giveUp(domain, "the last order was interrupted, so check your registrar account");
+      return;
     }
+
+    // registerDomain refuses to buy if the price is above the limit or unknown
+    const maxPrice: number | undefined = snipe.max_price ?? this.config.maxPrice;
+    const result = await registerDomain(domain, config, { maxPrice }).catch((err: unknown) => (
+      { success: false as const, error: err instanceof Error ? err.message : "Registration error", priceBlocked: false }
+    ));
+
+    if (result.success) {
+      const { status, message } = describeRegistered([result], registrarLabel(config));
+      updateSnipeCheck(domain, result.pending ? "ordered, but not confirmed yet" : "bought");
+      markSnipeRegistered(domain);
+      this.emit(domain, "registered", "aggressive", message);
+      this.config.onRegistered?.(domain);
+      await this.notify(domain, status, message);
+    } else if (result.priceBlocked) {
+      // Retrying will not change the price — stop and tell the user
+      const error = result.error || "Price limit";
+      updateSnipeCheck(domain, `price-blocked: ${error}`);
+      updateSnipeStatus(domain, "failed");
+      this.emit(domain, "failed", "aggressive", `Not registered: ${error}`);
+      this.config.onFailed?.(domain, error);
+      await this.notify(domain, "failed", `${domain} is available but was not bought: ${error}`);
+    } else if (attempt > ORDER_RETRY_DELAYS_MS.length) {
+      await this.giveUp(domain, result.error ?? "unknown");
+    } else {
+      updateSnipeCheck(domain, `${ORDER_REFUSED}${result.error}`);
+      this.emit(domain, "dropping", "aggressive", `Order ${attempt} of ${ORDER_RETRY_DELAYS_MS.length + 1} failed: ${result.error}`);
+      if (attempt === 1) {
+        await this.notify(domain, "failed", `${domain} is available, but could not be registered. ${ORDER_RETRIES_TEXT} Reason: ${result.error}`);
+      }
+    }
+  }
+
+  private async giveUp(domain: string, reason: string): Promise<void> {
+    updateSnipeCheck(domain, `${ORDER_REFUSED}${reason}`);
+    updateSnipeStatus(domain, "failed");
+    this.emit(domain, "failed", "aggressive", `Given up after ${ORDER_RETRY_DELAYS_MS.length + 1} orders: ${reason}`);
+    this.config.onFailed?.(domain, reason);
+    await this.notify(domain, "failed", `${domain} is available, but was not bought: given up after ${ORDER_RETRY_DELAYS_MS.length + 1} failed orders. It is no longer watched. To try again, select it in the snipe list and press Enter. Reason: ${reason}`);
   }
 
   private async notify(domain: string, status: string, message: string): Promise<void> {

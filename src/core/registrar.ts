@@ -54,6 +54,13 @@ export interface RegistrationResult {
   pending?: boolean;
 }
 
+/**
+ * Waiting times before a refused order is tried again. After the last one it is given up, because
+ * registrars may block accounts that repeat failing orders or logins.
+ */
+export const ORDER_RETRY_DELAYS_MS = [30_000, 5 * 60_000, 3600_000];
+export const ORDER_RETRIES_TEXT = "Trying again at most 3 times: after 30 seconds, 5 minutes and 1 hour.";
+
 export interface AvailabilityCheckResult {
   domain: string;
   available: boolean;

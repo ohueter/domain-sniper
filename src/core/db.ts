@@ -317,6 +317,10 @@ const MIGRATIONS: Migration[] = [
       )
     `,
   },
+  {
+    name: "016_add_snipe_order_attempts",
+    sql: "ALTER TABLE snipes ADD COLUMN order_attempts INTEGER NOT NULL DEFAULT 0",
+  },
 ];
 
 // ─── Row types ───────────────────────────────────────────
@@ -1267,6 +1271,9 @@ export type SnipePhase = "hourly" | "frequent" | "aggressive";
 
 const ACTIVE_SNIPE = "snipes.status IN ('watching', 'expiring', 'dropping', 'registering')";
 
+/** After a refused order, the user may have solved the problem, so it is tried again at once. */
+const KEEPS_PACE = `(${ACTIVE_SNIPE} AND snipes.order_attempts = 0)`;
+
 export function addSnipe(domain: string, details: {
   expiryDate?: string; registrarProvider?: string;
   /** null removes the limit of a domain that is already on the list, undefined keeps it */
@@ -1278,10 +1285,11 @@ export function addSnipe(domain: string, details: {
     VALUES (?, ?, ?, ?)
     ON CONFLICT(domain) DO UPDATE SET
       -- An active snipe keeps its pace. Any other starts again, with a check right away.
-      status = CASE WHEN ${ACTIVE_SNIPE} THEN snipes.status ELSE 'watching' END,
-      phase = CASE WHEN ${ACTIVE_SNIPE} THEN snipes.phase ELSE 'hourly' END,
-      last_checked = CASE WHEN ${ACTIVE_SNIPE} THEN snipes.last_checked END,
-      last_status = CASE WHEN ${ACTIVE_SNIPE} THEN snipes.last_status END,
+      status = CASE WHEN ${KEEPS_PACE} THEN snipes.status ELSE 'watching' END,
+      phase = CASE WHEN ${KEEPS_PACE} THEN snipes.phase ELSE 'hourly' END,
+      last_checked = CASE WHEN ${KEEPS_PACE} THEN snipes.last_checked END,
+      last_status = CASE WHEN ${KEEPS_PACE} THEN snipes.last_status END,
+      order_attempts = 0,
       expiry_date = COALESCE(excluded.expiry_date, snipes.expiry_date),
       registrar_provider = COALESCE(excluded.registrar_provider, snipes.registrar_provider),
       max_price = CASE WHEN ? THEN NULL ELSE COALESCE(excluded.max_price, snipes.max_price) END,
@@ -1319,6 +1327,17 @@ export function updateSnipeStatus(domain: string, status: SnipeStatus, phase?: S
 /** @param expiryDate from this check, if the registry tells it; otherwise the known one stays */
 export function updateSnipeCheck(domain: string, lastStatus: string, expiryDate: string | null = null): void {
   getDb().run("UPDATE snipes SET check_count = check_count + 1, last_checked = datetime('now'), last_status = ?, expiry_date = COALESCE(?, expiry_date), updated_at = datetime('now') WHERE domain = ?", [lastStatus, expiryDate, domain]);
+}
+
+/** Call this before ordering, so that an attempt also counts if the program dies during it. */
+export function countOrderAttempt(domain: string): number {
+  return getDb().query<{ order_attempts: number }, [string]>(
+    "UPDATE snipes SET order_attempts = order_attempts + 1, last_checked = datetime('now') WHERE domain = ? RETURNING order_attempts",
+  ).get(domain)?.order_attempts ?? 1;
+}
+
+export function resetOrderAttempts(domain: string): void {
+  getDb().run("UPDATE snipes SET order_attempts = 0 WHERE domain = ?", [domain]);
 }
 
 export function markSnipeRegistered(domain: string): void {

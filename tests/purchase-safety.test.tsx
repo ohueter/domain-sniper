@@ -152,7 +152,7 @@ describe("snipe engine", () => {
     expect(getSnipe("too-late.com").status).toBe("watching");
   });
 
-  test("reports a refused order once and keeps trying; slows down when the domain is taken again", async () => {
+  test("reports a refused order once; slows down when the domain is taken again", async () => {
     const messages: string[] = [];
     const engine = new SnipeEngine({ registrarConfig: config });
     (engine as any).notify = async (_domain: string, _status: string, message: string) => { messages.push(message); };
@@ -176,7 +176,7 @@ describe("snipe engine", () => {
       await check();
       expect(getSnipe("wanted.com").phase).toBe("aggressive"); // could be a mistake
       await check();
-      expect(getSnipe("wanted.com")).toMatchObject({ status: "watching", phase: "hourly" });
+      expect(getSnipe("wanted.com")).toMatchObject({ status: "watching", phase: "hourly", order_attempts: 0 });
       expect(messages.at(-1)).toContain("registered again");
       expect(messages.at(-1)).toContain("may have gone through"); // because it had been ordered
     } finally {
@@ -207,16 +207,87 @@ describe("snipe engine", () => {
     }
   });
 
-  test("drop catch reports a refused order once", async () => {
-    const messages: string[] = [];
-    api.on["domain.create"] = () => ({ code: 2104, msg: "Billing failure" });
-    const catcher = createDropCatcher({ domain: "refused.com", registrarConfig: config, pollIntervalMs: 20 });
-    (catcher as any).notify = async (_status: string, message: string) => { messages.push(message); };
-    void catcher.start();
-    for (let i = 0; i < 100 && api.count("domain.create") < 3; i++) await Bun.sleep(20);
-    catcher.stop();
-    expect(api.count("domain.create")).toBeGreaterThan(2);
-    expect(messages).toEqual([expect.stringContaining("Billing failure")]);
+  describe("a refused order", () => {
+    const refuse = () => { api.on["domain.create"] = () => ({ code: 2104, msg: "Billing failure" }); };
+    const newEngine = (messages: string[] = []) => {
+      const engine = new SnipeEngine({ registrarConfig: config }) as any;
+      engine._running = true;
+      engine.notify = async (_domain: string, _status: string, message: string) => { messages.push(message); };
+      return engine;
+    };
+
+    test("is retried 3 times and then given up, also across restarts", async () => {
+      refuse();
+      const messages: string[] = [];
+      snipeDomain("refused.com");
+      for (let i = 1; i <= 4; i++) {
+        expect(getSnipe("refused.com").status).not.toBe("failed");
+        await newEngine(messages).checkDomain(getSnipe("refused.com")); // a new engine knows only the database
+        expect(api.count("domain.create")).toBe(i);
+      }
+      expect(getSnipe("refused.com").status).toBe("failed");
+      await newEngine(messages).checkDomain(getSnipe("refused.com"));
+      expect(api.count("domain.create")).toBe(4);
+      expect(messages).toEqual([expect.stringContaining("Trying again at most 3 times"), expect.stringContaining("given up after 4 failed orders")]);
+      expect(messages[1]).toContain("Billing failure");
+    });
+
+    test("waits 30 seconds, 5 minutes and 1 hour, without lookups in between", async () => {
+      refuse();
+      snipeDomain("waiting.com");
+      for (const seconds of [30, 300, 3600]) {
+        await newEngine().checkDomain(getSnipe("waiting.com"));
+        const dueAfter = (s: number) => newEngine().isDue({
+          ...getSnipe("waiting.com"), last_checked: new Date(Date.now() - s * 1000).toISOString().slice(0, 19).replace("T", " "),
+        });
+        expect(await dueAfter(seconds - 20)).toBe(false); // 15 seconds of tolerance
+        expect(await dueAfter(seconds)).toBe(true);
+      }
+      cancelSnipe("waiting.com");
+    });
+
+    test("an attempt counts even if the program dies during it", async () => {
+      let attempts = 0;
+      api.on["domain.create"] = () => { attempts = getSnipe("crash.com").order_attempts; return { code: 2104, msg: "x" }; };
+      snipeDomain("crash.com");
+      await newEngine().checkDomain(getSnipe("crash.com"));
+      expect(attempts).toBe(1); // already while the order is on its way
+      cancelSnipe("crash.com");
+    });
+
+    test("starts from the beginning when the user confirms the snipe again", async () => {
+      refuse();
+      snipeDomain("again.com", { maxPrice: 50 });
+      await newEngine().checkDomain(getSnipe("again.com"));
+      snipeDomain("again.com", { maxPrice: 50 }); // while it waits for the next attempt
+      expect(getSnipe("again.com")).toMatchObject({ status: "watching", order_attempts: 0, last_checked: null });
+      delete api.on["domain.create"];
+      await newEngine().checkDomain(getSnipe("again.com"));
+      expect(getSnipe("again.com").status).toBe("registered");
+    });
+
+    test("drop catch has the same limit, and never sends two orders at once", async () => {
+      refuse();
+      const messages: string[] = [];
+      let failed = "";
+      const catcher = createDropCatcher({ domain: "refused.org", registrarConfig: config, pollIntervalMs: 5, onFailed: (_d, error) => { failed = error; } }) as any;
+      catcher.notify = async (_status: string, message: string) => { messages.push(message); };
+      void catcher.start();
+      const until = async (check: () => boolean) => { for (let i = 0; i < 200 && !check(); i++) await Bun.sleep(10); };
+      await until(() => messages.length === 1);
+      await Bun.sleep(100);
+      expect(api.count("domain.create")).toBe(1); // waits
+      for (let orders = 2; orders <= 4; orders++) {
+        catcher.nextOrder = 0;
+        await until(() => api.count("domain.create") === orders);
+      }
+      await until(() => failed !== "");
+      catcher.nextOrder = 0;
+      await Bun.sleep(100);
+      expect(api.count("domain.create")).toBe(4);
+      expect(catcher.running).toBe(false);
+      expect(messages).toEqual([expect.stringContaining("at most 3 times"), expect.stringContaining("given up after 4 failed orders")]);
+    });
   });
 
   test("checks every 30s only in the last days, and remembers the expiry date", async () => {

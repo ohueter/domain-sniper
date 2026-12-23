@@ -309,6 +309,8 @@ For `.de` and `.md`, the DNS server is always asked, and the lookup follows ever
 
 If a registry replies that the app asks too often, only the intervals in the table apply for an hour.
 
+If an order is refused, for example because your balance is too low, the engine tries again at most 3 times: after 30 seconds, 5 minutes and 1 hour. Then it gives up, so that your registrar does not block you. You get a message after the first and the last attempt. Once the problem is solved, select the domain in the snipe list and press `Enter` to start again. A price above your limit is not tried again at all.
+
 A deleted `.de` domain is held back for about 30 days before anyone can register it.
 
 ## Run it on a server with Docker

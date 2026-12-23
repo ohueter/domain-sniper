@@ -1,5 +1,5 @@
 import { whoisLookup } from "../whois.js";
-import { registerDomain, registrarLabel, type RegistrarConfig } from "../registrar.js";
+import { ORDER_RETRIES_TEXT, ORDER_RETRY_DELAYS_MS, registerDomain, registrarLabel, type RegistrarConfig } from "../registrar.js";
 import { assertValidDomain } from "../validate.js";
 import { LOOKUP_FAILURES_BEFORE_NOTIFY, describeRegistered, notify } from "./notify.js";
 import { execFile } from "child_process";
@@ -37,7 +37,9 @@ export class DropCatcher {
   private _running = false;
   private _succeeded = false;
   private lookupFailures = 0; // in a row
-  private refusalReported = false;
+  private polling = false;
+  private failedOrders = 0;
+  private nextOrder = 0;
 
   constructor(config: DropCatchConfig) {
     assertValidDomain(config.domain);
@@ -92,7 +94,13 @@ export class DropCatcher {
   }
 
   private async poll(): Promise<void> {
-    if (!this._running) return;
+    // One at a time, or a slow order could be sent twice
+    if (!this._running || this.polling) return;
+    this.polling = true;
+    try { await this.check(); } finally { this.polling = false; }
+  }
+
+  private async check(): Promise<void> {
     this.attempt++;
 
     if (this.attempt > this.config.maxAttempts) {
@@ -102,6 +110,8 @@ export class DropCatcher {
       this.config.onFailed?.(this.config.domain, "Max attempts reached");
       return;
     }
+
+    if (Date.now() < this.nextOrder) return;
 
     try {
       // Quick DNS check first (faster than full WHOIS)
@@ -143,10 +153,17 @@ export class DropCatcher {
             this.config.onFailed?.(this.config.domain, result.error || "Price limit");
           } else {
             this.emit("failed", `Registration failed: ${result.error || "Unknown error"}`);
-            // Don't stop — keep trying in case of transient failure
-            if (!this.refusalReported) {
-              this.refusalReported = true;
-              await this.notify("failed", `${this.config.domain} is available, but could not be registered. Still trying. Reason: ${result.error}`);
+            const delay = ORDER_RETRY_DELAYS_MS[this.failedOrders++];
+            if (delay === undefined) {
+              this.stop();
+              await this.notify("failed", `${this.config.domain} is available, but was not bought: given up after ${this.failedOrders} failed orders. Reason: ${result.error}`);
+              this.config.onFailed?.(this.config.domain, result.error || "Order failed");
+              return;
+            }
+            // Polls start a little earlier or later than planned
+            this.nextOrder = Date.now() + delay - Math.min(1000, this.config.pollIntervalMs);
+            if (this.failedOrders === 1) {
+              await this.notify("failed", `${this.config.domain} is available, but could not be registered. ${ORDER_RETRIES_TEXT} Reason: ${result.error}`);
             }
           }
         } else {
