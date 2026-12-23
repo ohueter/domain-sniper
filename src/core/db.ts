@@ -308,6 +308,15 @@ const MIGRATIONS: Migration[] = [
       )
     `,
   },
+  {
+    name: "015_create_app_state",
+    sql: `
+      CREATE TABLE IF NOT EXISTS app_state (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      )
+    `,
+  },
 ];
 
 // ─── Row types ───────────────────────────────────────────
@@ -1361,4 +1370,15 @@ export function updateScanList(changed: DomainEntry[], removed: string[]): void 
     }
     for (const domain of removed) db.run("DELETE FROM scan_list WHERE domain = ?", [domain]);
   })();
+}
+
+// ─── App state ───────────────────────────────────────────
+
+/** Small things to remember between runs. */
+export function getState(key: string): string | null {
+  return getDb().query<{ value: string }, [string]>("SELECT value FROM app_state WHERE key = ?").get(key)?.value ?? null;
+}
+
+export function setState(key: string, value: string): void {
+  getDb().run("INSERT INTO app_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [key, value]);
 }

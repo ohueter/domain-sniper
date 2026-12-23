@@ -30,8 +30,9 @@ import { describeFound, describeRegistered, notify, type Notification, type Foun
 import { generateSuggestions, generateScoredSuggestions } from "./core/features/domain-suggest.js";
 import { addToPortfolio } from "./core/features/portfolio.js";
 import { cancelSnipe, snipeDomain, getSnipeList, getSnipeTargets, type SnipeTarget } from "./core/features/snipe.js";
-import { SnipeList, formatAgo, isActiveSnipe } from "./snipe-list.js";
+import { SnipeList } from "./snipe-list.js";
 import { useScanList } from "./scan-list.js";
+import { formatAgo, isActiveSnipe } from "./core/features/snipe-report.js";
 import { checkSocialMedia, getAvailablePlatforms } from "./core/features/social-check.js";
 import { detectTechStack } from "./core/features/tech-stack.js";
 import { checkBlacklists } from "./core/features/blacklist-check.js";

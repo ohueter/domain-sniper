@@ -2,11 +2,12 @@ import { WHOIS_REFUSED, whoisLookup } from "../whois.js";
 import { registerDomain, registrarLabel, loadConfigFromEnv, type RegistrarConfig } from "../registrar.js";
 import { assertValidDomain } from "../validate.js";
 import {
-  addSnipe, getActiveSnipe, getActiveSnipes, getAllSnipes, updateSnipeStatus, updateSnipeCheck,
+  addSnipe, getActiveSnipe, getActiveSnipes, getAllSnipes, getState, setState, updateSnipeStatus, updateSnipeCheck,
   markSnipeRegistered, type SnipeStatus, type SnipePhase,
 } from "../db.js";
 import { isInRegistryDns } from "./registry-dns.js";
 import { LOOKUP_FAILURES_BEFORE_NOTIFY, notify } from "./notify.js";
+import { describeSnipes, isActiveSnipe, lastReportTime } from "./snipe-report.js";
 
 export interface SnipeConfig {
   registrarConfig: RegistrarConfig | null;
@@ -53,6 +54,9 @@ const PAUSE_AFTER_REFUSAL_MS = 3600_000;
 
 const getTld = (domain: string) => domain.split(".").pop()!.toLowerCase();
 
+const LAST_REPORT = "last_snipe_report";
+const REPORT_RETRY_MS = 3600_000;
+
 /** "Taken" this often in a row means that a domain will not drop after all. One such answer can be a mistake. */
 const TAKEN_BEFORE_SLOWDOWN = 3;
 
@@ -68,6 +72,8 @@ export class SnipeEngine {
   private lastDnsCheck = new Map<string, number>(); // by domain
   private refusedUntil = new Map<string, number>(); // by TLD
   private refusedOrders = new Set<string>(); // domains whose refused order was reported
+
+  private nextReportAttempt = 0;
 
   constructor(config: SnipeConfig) {
     this.config = config;
@@ -110,12 +116,36 @@ export class SnipeEngine {
     this.ticking = true;
     try {
       await this.checkDueDomains();
+      await this.reportIfDue();
     } catch (err: unknown) {
       // For example a locked database. The next round tries again.
       this.emit("engine", "watching", "hourly", `⚠ Check failed: ${err instanceof Error ? err.message : "unknown error"}`);
     } finally {
       this.ticking = false;
     }
+  }
+
+  /** A sign of life once a week. Without it, nobody would notice that the engine is gone. */
+  private async reportIfDue(): Promise<void> {
+    const now = Date.now();
+    if (!this._running || now < this.nextReportAttempt) return;
+    const last = getState(LAST_REPORT);
+    if (last && Number(last) >= lastReportTime(now)) return;
+
+    const snipes = getSnipeList();
+    // The first one comes on the next regular day
+    if (last && snipes.some(isActiveSnipe)) {
+      const results = await notify(describeSnipes(snipes, true, now), {
+        webhookUrl: this.config.webhookUrl,
+        onError: this.config.onNotifyError,
+      });
+      if (results.length > 0 && results.every((r) => r.error)) {
+        this.nextReportAttempt = now + REPORT_RETRY_MS;
+        return;
+      }
+      this.emit("engine", "watching", "hourly", "Weekly report sent");
+    }
+    setState(LAST_REPORT, String(now));
   }
 
   private async checkDueDomains(): Promise<void> {

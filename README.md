@@ -169,6 +169,7 @@ domsniper snipe add example.com           # Add snipe target
 domsniper snipe add example.com --max-price 20  # Do not pay more than 20
 domsniper snipe list                      # List targets
 domsniper snipe run                       # Start snipe engine
+domsniper snipe report                    # Send a report about all targets now
 domsniper dropcatch example.com           # Direct drop catch
 
 # Portfolio
@@ -221,10 +222,13 @@ You are notified when
 
 - you buy a domain in the TUI (`r`), or `--auto-register` buys one
 - a sniped domain expires, is about to drop, is bought, or could not be bought
+- it is Monday, 9:00: a weekly report shows that the snipe engine is running and when each sniped domain was last checked
 - a drop catch succeeds or gives up
 - a watched domain (`w`) becomes available or expires
 - a sniped domain could not be checked three times in a row
 - a scan in the TUI finds available or expired domains (one message per scan)
+
+If the weekly report does not come although there are active snipes, the snipe engine or its connection is down. If the engine was off on Monday, it sends the report when it starts again. `domsniper snipe report` sends one at any time.
 
 macOS also shows desktop notifications, except for scans and purchases in the TUI. Send a test message to every service with:
 
@@ -346,6 +350,8 @@ The container runs the snipe engine around the clock and starts again after a cr
 
 INWX uses its free test system until you set `INWX_ENV=production`, together with the login of your real account, and run `docker compose up -d` again. The log shows `inwx SANDBOX` as long as nothing real is bought.
 
+The container uses UTC. For the weekly report at 9:00 your time, add your time zone to `.env`, for example `TZ=Europe/Berlin`.
+
 Put values with special characters such as `$` or `#` in single quotes in `.env`: `INWX_PASSWORD='pa$$word#1'`.
 
 | Task | Command |
@@ -353,6 +359,7 @@ Put values with special characters such as `$` or `#` in single quotes in `.env`
 | Open the dashboard | `docker compose exec sniper domsniper` |
 | Add a domain | `docker compose exec sniper domsniper snipe add example.com --max-price 50` |
 | Show the list | `docker compose exec sniper domsniper snipe list` |
+| Send the weekly report now | `docker compose exec sniper domsniper snipe report` |
 | Test notifications | `docker compose exec sniper domsniper notify test` |
 | Read the log | `docker compose logs -f` |
 | Apply changes to `.env` | `docker compose up -d` |

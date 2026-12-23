@@ -31,6 +31,7 @@ core/
     ├── dns-details.ts         A/AAAA/MX/TXT/CNAME lookups
     ├── http-probe.ts          HTTP status, redirects, parked detection
     ├── ssl-check.ts           TLS certificate inspection
+    ├── snipe-report.ts        Weekly report and texts about the snipe list
     ├── registry-dns.ts        Asks a registry's DNS server whether a domain exists
     ├── rdap.ts                Modern WHOIS (structured JSON)
     ├── wayback.ts             Wayback Machine history

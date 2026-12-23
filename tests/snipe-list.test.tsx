@@ -8,7 +8,7 @@ import { closeInwxSessions } from "../src/core/inwx.js";
 import type { RegistrarConfig } from "../src/core/registrar.js";
 import { closeDb, getAllSnipes, getSnipe, markSnipeRegistered, removeSnipe, setDbPath, updateSnipeCheck, updateSnipeStatus } from "../src/core/db.js";
 import { SnipeEngine, cancelSnipe, getSnipeList, snipeDomain, type SnipeTarget } from "../src/core/features/snipe.js";
-import { describeLastCheck, formatAgo, isEngineOverdue } from "../src/snipe-list.js";
+import { describeLastCheck, formatAgo, isEngineOverdue } from "../src/core/features/snipe-report.js";
 import { installFakeInwx, type FakeInwx } from "./helpers/fake-inwx.js";
 
 const config: RegistrarConfig = { provider: "inwx", username: "tester", apiKey: "secret", sandbox: true };

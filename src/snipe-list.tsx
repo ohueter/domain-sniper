@@ -1,8 +1,6 @@
 import { theme } from "./core/theme.js";
 import type { SnipeTarget } from "./core/features/snipe.js";
-
-const ACTIVE = ["watching", "expiring", "dropping", "registering"];
-export const isActiveSnipe = (snipe: SnipeTarget) => ACTIVE.includes(snipe.status);
+import { describeLastCheck, formatAgo, isActiveSnipe, isEngineOverdue } from "./core/features/snipe-report.js";
 
 const STATUS: Record<string, [label: string, color: string]> = {
   registering: ["buying", theme.primary],
@@ -12,36 +10,6 @@ const STATUS: Record<string, [label: string, color: string]> = {
   failed: ["not bought", theme.error],
   registered: ["bought", theme.primary],
 };
-
-/** SQLite stores UTC without saying so. */
-const toTime = (value: string) => new Date(value.endsWith("Z") ? value : `${value.replace(" ", "T")}Z`).getTime();
-
-export function formatAgo(value: string | null, now = Date.now()): string {
-  if (!value) return "not yet";
-  const minutes = Math.floor((now - toTime(value)) / 60_000);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes}m ago`;
-  if (minutes < 48 * 60) return `${Math.floor(minutes / 60)}h ago`;
-  return `${Math.floor(minutes / 1440)}d ago`;
-}
-
-/** The engine is a separate program. It checks every domain at least once an hour, and new ones at once. */
-export function isEngineOverdue(snipes: SnipeTarget[], now = Date.now()): boolean {
-  const active = snipes.filter(isActiveSnipe);
-  const minutesSince = (value: string) => (now - toTime(value)) / 60_000;
-  const recentlyBusy = active.some((s) => s.lastChecked && minutesSince(s.lastChecked) < 5);
-  return !recentlyBusy && active.some((s) => minutesSince(s.lastChecked ?? s.updatedAt) > (s.lastChecked ? 90 : 5));
-}
-
-/** The result of the last check in plain words. */
-export function describeLastCheck({ lastStatus, checkCount }: SnipeTarget): string {
-  const checks = `${checkCount} check${checkCount === 1 ? "" : "s"}`;
-  if (!lastStatus) return "Not checked yet";
-  const [, kind = "", detail = ""] = lastStatus.match(/^(error|reg-failed|reg-error|price-blocked): (.*)$/s) ?? [];
-  if (kind === "error") return `${checks}, the last one failed: ${detail}`;
-  if (kind) return `Free, but not bought: ${detail}`;
-  return `${checks}, last result: ${lastStatus === "taken" ? "registered" : lastStatus}`;
-}
 
 const cell = (text: string, width: number) => (text.length >= width ? `${text.slice(0, width - 2)}… ` : text.padEnd(width));
 

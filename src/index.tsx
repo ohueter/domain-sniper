@@ -1212,6 +1212,22 @@ snipeCmd
   });
 
 snipeCmd
+  .command("report")
+  .description("Send a report about all snipe targets now (the engine sends one every Monday at 9:00)")
+  .action(async () => {
+    const { getSnipeList } = await import("./core/features/snipe.js");
+    const { describeSnipes } = await import("./core/features/snipe-report.js");
+    const { notify } = await import("./core/features/notify.js");
+    const report = describeSnipes(getSnipeList(), false);
+    console.log(`\n${report.message}\n`);
+    const results = await notify(report);
+    for (const { channel, error } of results) console.log(error ? `  ✗ ${channel}: ${error}` : `  ✓ ${channel}: sent`);
+    if (results.length === 0) console.log("  Not sent: no service configured. See the notification settings in .env.example.");
+    if (results.length === 0 || results.some((r) => r.error)) process.exitCode = 1;
+    console.log();
+  });
+
+snipeCmd
   .command("run")
   .description("Start the snipe engine (runs in foreground)")
   .action(async () => {
